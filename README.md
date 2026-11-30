@@ -142,6 +142,20 @@ Settings: `~/.vox/settings.json`
 
 ---
 
+## Building the Windows installer
+
+```bat
+packaging\build.bat
+```
+
+* creates a separate build environment (`%LOCALAPPDATA%\VoiceOverXeaven\.buildvenv`), runs PyInstaller (`packaging\vox.spec`) and bundles `ffmpeg.exe` (from `PATH`, `FFMPEG_EXE` or `third_party\ffmpeg`);
+* runs `dist\VOX\VOX.exe --selftest` (ffmpeg, audio drivers incl. ASIO, FLAC, VST3 host, DSP, video, main window — no window is shown) and stops if anything fails;
+* with [Inno Setup](https://jrsoftware.org/isdl.php) 6 or 7 installed, packs `dist\VOX-Setup-<version>.exe`: per-user install without administrator rights, Start menu and optional desktop shortcut, clean uninstall (projects and settings are kept).
+
+Users of the installer need neither Python nor ffmpeg. A crash of the packaged app is written to `%LOCALAPPDATA%\VOX\logs` and shown in a message box. Demucs (ML isolation) is not bundled.
+
+---
+
 ## Development
 
 ```bash

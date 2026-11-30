@@ -45,6 +45,12 @@ def add_default_tracks(window: MainWindow, mode: str) -> None:
 
 def main() -> int:
     app = QtWidgets.QApplication(sys.argv)
+    app.setApplicationName("VOX")
+    icon = Path(__file__).resolve().parent / "ui" / "vox.png"
+    if icon.exists():
+        from PySide6 import QtGui
+
+        app.setWindowIcon(QtGui.QIcon(str(icon)))
     ThemeManager().apply(app, font_point_size=10)
     settings = SettingsStorage(Path.home() / ".vox")
     start = StartScreen(settings, default_dir=projects_dir())
