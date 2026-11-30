@@ -36,9 +36,14 @@ from app.dsp.render import BlockRenderer, MixSnapshot
 # loaded when this is set before the first ``import sounddevice``.
 os.environ.setdefault("SD_ENABLE_ASIO", "1")
 
-CALLBACK_BLOCK = 512
+CALLBACK_BLOCK = 512  # default; the buffer setting picks 128 / 256 / 512
 RENDER_BLOCK = 2048
-AHEAD_BLOCKS = 12  # callback blocks queued ahead (~128 ms at 48 kHz)
+AHEAD_SAMPLES = 6144  # rendered audio queued ahead of the device (~128 ms at 48 kHz)
+BLOCK_FOR_LATENCY = {"high": 512, "low": 256, "lowest": 128}
+
+MONITOR_OFF = "off"
+MONITOR_DIRECT = "direct"
+MONITOR_PROCESSED = "processed"
 
 
 class EngineError(RuntimeError):
@@ -50,7 +55,7 @@ class DeviceChoice:
     hostapi: str = "auto"  # "auto" or a PortAudio host API name
     input_name: Optional[str] = None  # None = host API default
     output_name: Optional[str] = None
-    latency: str = "high"  # "low" | "high"
+    latency: str = "high"  # "high" (safe) | "low" | "lowest"
     latency_offset_ms: float = 0.0  # user fine-tune: positive moves recordings earlier
     input_channel: int = 1  # 1-based channel of the input device that carries the mic
 
@@ -117,6 +122,10 @@ class AudioEngine:
         self._cb_pos: Optional[int] = None
         self._cb_epoch = -1
         self._in_col = 0
+        self.block = CALLBACK_BLOCK
+        # input monitoring (hear the mic in the headphones): (mode, processor or None)
+        self._monitor: Tuple[str, object] = (MONITOR_OFF, None)
+        self.monitor_gain = 1.0
 
         self._recording: Optional[_Recording] = None
         self._overflows = 0
@@ -189,7 +198,8 @@ class AudioEngine:
                 extra = None
         out_info = sd.query_devices(out_dev)
         self._out_channels = max(1, min(2, int(out_info["max_output_channels"])))
-        latency = "low" if self.choice.latency == "low" else "high"
+        latency = "high" if self.choice.latency == "high" else "low"
+        self.block = BLOCK_FOR_LATENCY.get(self.choice.latency, CALLBACK_BLOCK)
 
         api_name = sd.query_hostapis()[api_index]["name"] if api_index is not None else ""
         want_ch = max(1, int(self.choice.input_channel or 1))
@@ -214,7 +224,7 @@ class AudioEngine:
                 if mode == "duplex":
                     stream = sd.Stream(
                         samplerate=self.sr,
-                        blocksize=CALLBACK_BLOCK,
+                        blocksize=self.block,
                         device=(in_dev, out_dev),
                         channels=(in_ch, self._out_channels),
                         dtype="float32",
@@ -227,7 +237,7 @@ class AudioEngine:
                 else:
                     stream = sd.OutputStream(
                         samplerate=self.sr,
-                        blocksize=CALLBACK_BLOCK,
+                        blocksize=self.block,
                         device=out_dev,
                         channels=self._out_channels,
                         dtype="float32",
@@ -375,6 +385,29 @@ class AudioEngine:
             cycle_len=(rec.cycle[1] - rec.cycle[0]) if rec.cycle else None,
         )
 
+    def set_input_monitor(self, mode: str, processor=None) -> None:
+        """Hear the microphone: off, direct (dry) or through *processor* (``.process(block)``).
+
+        Runs inside the audio callback, so the processor must be cheap and have
+        (near) zero latency — see ``app.dsp.realtime.MonitorChain``.
+        """
+        if mode == MONITOR_PROCESSED and processor is None:
+            mode = MONITOR_DIRECT
+        self._monitor = (mode, processor if mode == MONITOR_PROCESSED else None)
+
+    @property
+    def monitor_mode(self) -> str:
+        return self._monitor[0]
+
+    def monitor_latency_ms(self) -> float:
+        """Mic-to-headphones delay: device input + output latency (+ chain look-ahead)."""
+        lin, lout = self.latency_info()
+        extra = 0
+        proc = self._monitor[1]
+        if proc is not None:
+            extra = int(getattr(proc, "latency", 0))
+        return (lin + lout) * 1000.0 + extra / self.sr * 1000.0
+
     def set_loop(self, loop: Optional[Tuple[float, float]]) -> None:
         with self._lock:
             self._loop = (int(round(loop[0] * self.sr)), int(round(loop[1] * self.sr))) if loop else None
@@ -472,7 +505,7 @@ class AudioEngine:
                     linear = start
                 elif pending is not None:
                     renderer.replace_snapshot(pending)
-                if len(self._blocks) >= AHEAD_BLOCKS:
+                if len(self._blocks) * self.block >= AHEAD_SAMPLES:
                     self._render_wake.wait(0.004)
                     self._render_wake.clear()
                     continue
@@ -481,7 +514,7 @@ class AudioEngine:
                 rec = self._recording
                 looping = (
                     loop is not None
-                    and loop[1] - loop[0] >= CALLBACK_BLOCK
+                    and loop[1] - loop[0] >= self.block
                     and (rec is None or rec.cycle is not None)
                 )
                 wrap_at = None
@@ -504,9 +537,10 @@ class AudioEngine:
                             block[a - pos : e - pos] += beep[a - b_pos : e - b_pos]
                 if cur_epoch != self._epoch:
                     continue  # transport restarted while rendering
-                for i in range(0, n, CALLBACK_BLOCK):
+                cb = self.block
+                for i in range(0, n, cb):
                     tl = pos + i if wrap_at is None or i < wrap_at else loop[0] + (i - wrap_at)
-                    self._blocks.append((cur_epoch, tl, linear + i, block[i : i + CALLBACK_BLOCK]))
+                    self._blocks.append((cur_epoch, tl, linear + i, block[i : i + cb]))
                 linear += n
                 if stop_after is not None and pos + n >= stop_after:
                     with self._lock:
@@ -561,6 +595,20 @@ class AudioEngine:
         peak = float(np.max(np.abs(mic))) if frames else 0.0
         if peak > self._in_peak:
             self._in_peak = peak
+        mode, proc = self._monitor
+        if mode != MONITOR_OFF and frames:
+            try:
+                if proc is not None and frames % 32 == 0:
+                    heard = proc.process(mic)
+                else:
+                    heard = mic
+                if self.monitor_gain != 1.0:
+                    heard = heard * np.float32(self.monitor_gain)
+                outdata += np.asarray(heard, dtype=np.float32)[:, None]
+                np.clip(outdata, -1.0, 1.0, out=outdata)
+            except Exception as exc:  # never let monitoring kill the stream
+                self._monitor = (MONITOR_DIRECT, None)
+                self._events.append(f"monitor_error:{exc}")
         rec = self._recording
         if rec is None or pos is None:
             return
@@ -616,4 +664,13 @@ class AudioEngine:
         rec.written += b - a
 
 
-__all__ = ["AudioEngine", "DeviceChoice", "RecordingResult", "EngineError", "list_devices"]
+__all__ = [
+    "AudioEngine",
+    "DeviceChoice",
+    "RecordingResult",
+    "EngineError",
+    "list_devices",
+    "MONITOR_OFF",
+    "MONITOR_DIRECT",
+    "MONITOR_PROCESSED",
+]

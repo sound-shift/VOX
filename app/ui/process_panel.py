@@ -38,6 +38,7 @@ class ProcessPanel(QtWidgets.QWidget):
     pictureLockReferenceRequested = QtCore.Signal()
     isolateOfflineRequested = QtCore.Signal()
     presetChosen = QtCore.Signal(str)
+    inputMonitorChanged = QtCore.Signal(str)
     pluginAddRequested = QtCore.Signal()
     pluginEditRequested = QtCore.Signal(int)
     pluginRemoveRequested = QtCore.Signal(int)
@@ -208,6 +209,27 @@ class ProcessPanel(QtWidgets.QWidget):
         out_layout.addWidget(self.btn_monitor)
         out_layout.addWidget(self.btn_bypass)
         out_layout.addWidget(self.btn_reset)
+        mic_row = QtWidgets.QHBoxLayout()
+        mic_row.addWidget(QtWidgets.QLabel("Hear mic"))
+        self.combo_input_monitor = QtWidgets.QComboBox()
+        self.combo_input_monitor.addItem("Off", "off")
+        self.combo_input_monitor.addItem("Direct", "direct")
+        self.combo_input_monitor.addItem("Processed", "processed")
+        self.combo_input_monitor.setToolTip(
+            "Hear yourself in the headphones while a track is armed.\n"
+            "Processed = channel EQ, dynamics and zero-latency plug-ins of the armed track.\n"
+            "Denoise / isolation / de-reverb need look-ahead: they are applied on playback and export.\n"
+            "Use headphones, and the ASIO driver with a small buffer for the shortest delay."
+        )
+        mic_row.addWidget(self.combo_input_monitor, stretch=1)
+        out_layout.addLayout(mic_row)
+        self.lbl_input_monitor = QtWidgets.QLabel("")
+        self.lbl_input_monitor.setWordWrap(True)
+        self.lbl_input_monitor.setStyleSheet(f"color: {palette.TEXT_DIM}; font-size: 10px;")
+        out_layout.addWidget(self.lbl_input_monitor)
+        self.combo_input_monitor.currentIndexChanged.connect(
+            lambda _i: self.inputMonitorChanged.emit(self.combo_input_monitor.currentData())
+        )
         layout.addWidget(out_group)
         layout.addStretch(1)
 
@@ -389,6 +411,14 @@ class ProcessPanel(QtWidgets.QWidget):
         else:
             self.lbl_noise.setText(f"Profile OK — {duration_sec:.2f}s captured")
             self.lbl_noise.setStyleSheet(f"color: {palette.ACCENT_PLAY}; font-size: 10px;")
+
+    def set_input_monitor(self, mode: str, note: str = "") -> None:
+        idx = self.combo_input_monitor.findData(mode)
+        if idx >= 0 and idx != self.combo_input_monitor.currentIndex():
+            self.combo_input_monitor.blockSignals(True)
+            self.combo_input_monitor.setCurrentIndex(idx)
+            self.combo_input_monitor.blockSignals(False)
+        self.lbl_input_monitor.setText(note)
 
     def set_monitor_checked(self, checked: bool) -> None:
         self.btn_monitor.blockSignals(True)

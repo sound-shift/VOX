@@ -18,6 +18,7 @@ DEFAULT_SETTINGS = {
         "postroll_sec": 0.5,
         "countdown_beeps": True,
         "input_channel": 1,
+        "input_monitor": "off",
     },
     "plugins": {"extra_dirs": [], "scan_cache": []},
     "video": {"use_proxy": True, "proxy_height": 540},

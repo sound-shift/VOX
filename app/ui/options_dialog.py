@@ -85,8 +85,9 @@ class OptionsDialog(QtWidgets.QDialog):
         self._select(self.combo_out, get("output_device"))
 
         self.combo_latency = QtWidgets.QComboBox()
-        self.combo_latency.addItem("Safe (fewer dropouts)", "high")
-        self.combo_latency.addItem("Low (faster response)", "low")
+        self.combo_latency.addItem("Safe — 512 samples (fewer dropouts)", "high")
+        self.combo_latency.addItem("Low — 256 samples", "low")
+        self.combo_latency.addItem("Lowest — 128 samples (ASIO, for hearing yourself)", "lowest")
         self.combo_latency.setCurrentIndex(max(0, self.combo_latency.findData(get("latency", "high"))))
 
         self.spin_offset = QtWidgets.QDoubleSpinBox()

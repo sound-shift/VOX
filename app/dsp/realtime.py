@@ -498,4 +498,64 @@ class StreamingChain:
         return out[self.latency : self.latency + len(x)]
 
 
-__all__ = ["ChainParams", "StreamingChain", "N_FFT", "HOP", "N_BINS"]
+def minimum_phase_fir(mag: np.ndarray, taps: int = 256) -> np.ndarray:
+    """Minimum-phase FIR with magnitude response *mag* (rfft bins over 0..sr/2).
+
+    Homomorphic method: fold the real cepstrum of log|H| onto positive quefrencies.
+    The energy sits at the start of the filter, so the effective delay is a few samples.
+    """
+    mag = np.maximum(np.asarray(mag, dtype=np.float64), 1e-4)
+    n_fft = 2 * (len(mag) - 1)
+    cep = np.fft.irfft(np.log(mag), n=n_fft)
+    fold = np.zeros(n_fft)
+    fold[0] = cep[0]
+    fold[1 : n_fft // 2] = 2.0 * cep[1 : n_fft // 2]
+    fold[n_fft // 2] = cep[n_fft // 2]
+    h = np.fft.irfft(np.exp(np.fft.rfft(fold)), n=n_fft)[:taps]
+    fade = max(8, taps // 8)
+    h[-fade:] *= np.hanning(2 * fade)[fade:]  # smooth truncation
+    return h.astype(np.float32)
+
+
+class MonitorChain:
+    """Near-zero-latency version of the chain for hearing yourself while recording.
+
+    Look-ahead stages (isolation, denoise, de-reverb, de-esser) are left out — they
+    need tens of milliseconds of future signal. What remains: the channel EQ as a
+    minimum-phase FIR, then the same gate / compressor / colour / limiter as the
+    full chain (limiter look-ahead 32 samples), then zero-latency plug-ins.
+    Block length must be a multiple of 32 samples.
+    """
+
+    def __init__(self, params: ChainParams, plugins: Optional[list] = None) -> None:
+        from scipy.signal import lfilter  # noqa: F401  (import cost paid here, not in the callback)
+
+        self.params = params
+        self.fir: Optional[np.ndarray] = None
+        self.fir_zi: Optional[np.ndarray] = None
+        if params.match_h is not None and len(params.match_h) > 1:
+            mag = np.abs(_resample_bins(np.asarray(params.match_h), N_BINS))
+            self.fir = minimum_phase_fir(mag)
+            self.fir_zi = np.zeros(len(self.fir) - 1, dtype=np.float64)
+        import dataclasses
+
+        # the shortest possible limiter look-ahead: one control sub-block (32 samples)
+        self.dynamics = _Dynamics(dataclasses.replace(params, limiter_lookahead_ms=0.5))
+        self.plugins = [p for p in (plugins or []) if int(getattr(p, "latency", 0)) == 0]
+        self.skipped_plugins = [p for p in (plugins or []) if int(getattr(p, "latency", 0)) != 0]
+        self.latency = self.dynamics.latency
+
+    def process(self, x: np.ndarray) -> np.ndarray:
+        from scipy.signal import lfilter
+
+        x = np.asarray(x, dtype=np.float32).reshape(-1)
+        if self.fir is not None:
+            y, self.fir_zi = lfilter(self.fir, [1.0], x, zi=self.fir_zi)
+            x = y.astype(np.float32)
+        x = self.dynamics.process(x)
+        for plugin in self.plugins:
+            x = plugin.process(x)
+        return x
+
+
+__all__ = ["ChainParams", "StreamingChain", "MonitorChain", "minimum_phase_fir", "N_FFT", "HOP", "N_BINS"]

@@ -9,7 +9,7 @@ import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from app.audio.audiofile import new_take_path, open_take
-from app.audio.device_engine import AudioEngine, DeviceChoice, EngineError
+from app.audio.device_engine import MONITOR_OFF, MONITOR_PROCESSED, AudioEngine, DeviceChoice, EngineError
 from app.audio.engine import Recorder, Transport
 from app.audio.media_io import AUDIO_IMPORT_FILTER, read_audio_mono
 from app.dsp import loudness
@@ -22,7 +22,7 @@ from app.dsp.pipeline import (
     gain_for_loudness,
 )
 from app.dsp.presets import get_preset
-from app.dsp.realtime import ChainParams
+from app.dsp.realtime import ChainParams, MonitorChain
 from app.dsp.render import MixSnapshot, render_offline, snapshot_timeline, ClipView
 from app.dsp.workflows import get_workflow
 from app.export.audio import AudioExporter, ExportError
@@ -128,6 +128,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.plugins = PluginHost(self.timeline.sample_rate)
         self._close_after_editor = False
         self._cycle_status = None
+        self._monitor_plugins: dict = {}  # slot uid -> (state, LivePlugin) used only by input monitoring
         self.exporter = AudioExporter()
 
         self._build_ui()
@@ -150,6 +151,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._load_project_if_exists()
         self._offer_autosave_recovery()
         self._restore_noise_profile()
+        self.process_panel.set_input_monitor(self.settings.get_option("audio", "input_monitor", MONITOR_OFF) or MONITOR_OFF)
         self._sync_transport_time()
         self._undo.reset(self.timeline)
         self._update_title()
@@ -232,6 +234,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.process_panel.pictureLockReferenceRequested.connect(self.use_picture_lock_reference)
         self.process_panel.isolateOfflineRequested.connect(self.isolate_take_offline)
         self.process_panel.presetChosen.connect(self._on_preset_chosen)
+        self.process_panel.inputMonitorChanged.connect(self._on_input_monitor_changed)
         self.process_panel.pluginAddRequested.connect(self.add_plugin)
         self.process_panel.pluginEditRequested.connect(self.edit_plugin)
         self.process_panel.pluginRemoveRequested.connect(self.remove_plugin)
@@ -415,11 +418,80 @@ class MainWindow(QtWidgets.QMainWindow):
         return snap
 
     def _push_snapshot(self) -> None:
+        self._update_input_monitor()
         if self.engine.is_playing and not self.engine.is_recording:
             try:
                 self.engine.update_snapshot(self._build_snapshot())
             except Exception as exc:
                 self._set_status(f"Processing update failed: {exc}")
+
+    # ================================================================== input monitoring
+    def _monitor_track(self):
+        armed = [t for t in self.timeline.tracks.values() if t.armed and not t.is_guide]
+        if not armed:
+            return None
+        if self._record_track_id is not None and self._record_track_id in self.timeline.tracks:
+            return self.timeline.tracks[self._record_track_id]
+        sel = self._selected_track()
+        return sel if sel in armed else armed[0]
+
+    def _monitor_plugin(self, slot):
+        """A separate instance per insert for the audio callback (never shared with the render thread)."""
+        state = self.plugins.capture(slot)
+        cached = self._monitor_plugins.get(slot.uid)
+        if cached is not None and cached[0] == state:
+            return cached[1]
+        lp = self.plugins.fresh(slot)
+        if lp is not None:
+            self._monitor_plugins[slot.uid] = (state, lp)
+        return lp
+
+    def _update_input_monitor(self) -> None:
+        mode = self.settings.get_option("audio", "input_monitor", MONITOR_OFF) or MONITOR_OFF
+        track = self._monitor_track()
+        if track is None or mode == MONITOR_OFF:
+            self.engine.set_input_monitor(MONITOR_OFF)
+            self.process_panel.set_input_monitor(mode, "Arm a track to hear the mic" if mode != MONITOR_OFF else "")
+            return
+        processor = None
+        skipped = []
+        if mode == MONITOR_PROCESSED:
+            params = None if self.recorder.bypass_processing else self._chain_params_for(track.id)
+            if params is None:
+                params = ChainParams(sr=self.timeline.sample_rate, comp_ratio=1.0, limiter_ceiling_db=-0.3)
+            plugins = []
+            if not self.recorder.bypass_processing and pedalboard_available():
+                plugins = [lp for lp in (self._monitor_plugin(sl) for sl in track.plugins if sl.enabled) if lp is not None]
+            for lp in plugins:
+                lp.reset()
+            processor = MonitorChain(params, plugins)
+            skipped = [lp.slot.name for lp in processor.skipped_plugins]
+            live_uids = {sl.uid for t in self.timeline.tracks.values() for sl in t.plugins}
+            for uid in list(self._monitor_plugins):
+                if uid not in live_uids:
+                    self._monitor_plugins.pop(uid)
+        self.engine.set_input_monitor(mode, processor)
+        note = f"{track.name}: ~{self.engine.monitor_latency_ms():.0f} ms mic → headphones" if self.engine.is_open else ""
+        if mode == MONITOR_PROCESSED:
+            note += " · EQ + dynamics (denoise is heard on playback)"
+        if skipped:
+            note += f" · not in monitor (latency): {', '.join(skipped)}"
+        self.process_panel.set_input_monitor(mode, note)
+
+    def _on_input_monitor_changed(self, mode: str) -> None:
+        first_time = not self.settings.get_option("audio", "monitor_warned", False)
+        if mode != MONITOR_OFF and first_time:
+            QtWidgets.QMessageBox.information(
+                self, "Hear mic",
+                "Use headphones — with speakers the mic picks up its own sound and howls.\n\n"
+                "For the shortest delay choose the ASIO driver and the Lowest buffer in Options → Preferences → Audio.",
+            )
+            self.settings.set_option("audio", "monitor_warned", True)
+        self.settings.set_option("audio", "input_monitor", mode)
+        track = self._monitor_track()
+        if mode != MONITOR_OFF and track is not None:
+            self._ensure_stream(need_input=True)
+        self._update_input_monitor()
 
     def _timeline_changed(self, *, dirty: bool = True) -> None:
         self.arrange_view.refresh()
@@ -439,6 +511,8 @@ class MainWindow(QtWidgets.QMainWindow):
         return True
 
     def _update_device_label(self) -> None:
+        if self.engine.monitor_mode != MONITOR_OFF or self.settings.get_option("audio", "input_monitor", MONITOR_OFF) != MONITOR_OFF:
+            QtCore.QTimer.singleShot(0, self._update_input_monitor)
         if not self.engine.is_open:
             self.device_label.setText("audio off")
             return
@@ -466,6 +540,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._stop_transport()
             elif event.startswith("render_error"):
                 self._set_status(f"Audio render error: {event.split(':', 1)[-1]}")
+            elif event.startswith("monitor_error"):
+                self._set_status(f"Processed monitoring stopped (direct now): {event.split(':', 1)[-1]}")
             elif event.startswith("no_input"):
                 self._set_status("Microphone could not be opened — playback only")
         if not self.engine.is_playing:
@@ -624,6 +700,7 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "Record", str(exc))
             return
         self._record_track_id = track_id
+        self._update_input_monitor()
         self.transport.play()
         self.transport_bar.set_recording(True)
         self.transport_bar.set_playing(True)
@@ -873,6 +950,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._ensure_stream(need_input=True)  # input meter shows while armed
         else:
             self._maybe_close_stream()
+        self._update_input_monitor()
         self._set_status(f"{track.name} {'armed — watch the IN meter' if track.armed else 'disarmed'}")
 
     def _toggle_mute(self, track_id: int) -> None:
