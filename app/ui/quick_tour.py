@@ -17,11 +17,15 @@ PAGES = [
         "• R = arm track (the IN meter shows your mic level)\n"
         "• * = record from the playhead, press again (or Space) to stop\n"
         "• Count-in beeps play in your headphones only, never in the take\n"
-        "• M / S on a track = mute / solo · B = blade · Ctrl+wheel = zoom\n"
-        "• [ and ] = loop in/out, \\ = toggle loop",
+        "• M / S on a track = mute / solo, bar under the name = volume\n"
+        "• [ and ] = loop in/out, \\ = toggle loop\n"
+        "• Loop on + * = cycle recording: every pass becomes a take\n"
+        "• B = blade · Ctrl+wheel = zoom",
     ),
     (
         "Channel Strip (right panel)",
+        "• Magic = preset + one Clean-up knob · Advanced = every stage\n"
+        "• Plug-ins (VST3) — your own inserts, Edit opens their window\n"
         "• Monitor Processed — hear the track through the chain live;\n"
         "  every knob acts immediately, export sounds exactly the same\n"
         "• Capture @ Playhead — noise print for denoise\n"

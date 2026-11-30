@@ -11,6 +11,8 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
+from app.plugins.host import PluginSlot
+
 TRACK_AUDIO = "audio"
 TRACK_GUIDE = "guide"  # Picture Lock / reference audio: never processed, not exported
 
@@ -86,6 +88,7 @@ class Track:
     solo: bool = False
     volume_db: float = 0.0
     kind: str = TRACK_AUDIO
+    plugins: List[PluginSlot] = field(default_factory=list)  # VST3 inserts, post channel strip
 
     @property
     def is_guide(self) -> bool:

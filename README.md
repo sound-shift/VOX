@@ -31,12 +31,15 @@ On Windows you can simply run `start.bat`: it creates the environment on the loc
 
 ## How audio works
 
-* **Live engine.** One full-duplex stream plays the timeline mix and records the microphone at the same time (WASAPI by default on Windows; driver, devices and buffer in *Options → Preferences → Audio*).
+* **Live engine.** One full-duplex stream plays the timeline mix and records the microphone at the same time (WASAPI by default on Windows; **ASIO** for audio interfaces; driver, devices, input channel and buffer in *Options → Preferences → Audio*).
 * **Record until you stop.** `*` starts recording at the playhead, `*` / Space / ■ stops it. Recording starts with a pre-roll (default 3 s) so you hear the cue; the count-in beeps go to your headphones only and never end up in the take.
 * **Latency compensated.** Each recorded block is placed where it was *heard*, using the driver's timestamps; a manual offset is available for fine-tuning.
 * **Crash-safe takes.** Audio is streamed to a WAV file while you record. Takes live next to the project in `<Project>_audio/`; the `.voxproj` file stores only references. Files are memory-mapped, so hour-long takes don't fill the RAM.
 * **Real-time processing.** *Monitor Processed* runs the selected track through the processing chain live — every knob is heard within ~0.15 s, nothing is pre-rendered or cached. Export runs the **same** chain offline, then normalizes loudness, so the export sounds exactly like the monitor.
-* **Default project** is `Documents/VOX/Default.voxproj` (always on the local disk). Projects from earlier VOX versions (samples stored inside the project) still open and are converted to take files on the next save.
+* **Cycle recording.** With the loop on, `*` records the loop region over and over; every complete pass becomes a take of the same clip (pick the best one in the take lanes).
+* **VST3 plug-ins.** Each track has insert slots after the channel strip (hosted through Spotify's *pedalboard*). The plug-in's latency is compensated, its own window opens with **Edit** while playback keeps running, and its settings are saved in the project. Export uses separate instances restored from those settings.
+* **Projects.** The start screen lists recent projects and creates new ones in their own folder (`Documents/VOX/<Name>/<Name>.voxproj` by default). Workflow, preset and every knob are saved with the project. *Save As* copies the audio into the new project's folder. *File → Clean Up Unused Audio* deletes takes nothing refers to any more. Projects from earlier VOX versions (samples stored inside the project) still open and are converted to take files on the next save.
+* **Video proxies.** Imported video is played through a small H.264 proxy (540p, keyframe every 12 frames) cached in `<Project>_proxy/`, so scrubbing stays smooth and the audio keeps its CPU.
 
 ---
 
@@ -59,11 +62,11 @@ On Windows you can simply run `start.bat`: it creates the environment on the loc
 
 | Area | What it does |
 |------|----------------|
-| **Start screen** | Pick workflow (Podcast / Audiobook / **ADR**) and voice preset |
+| **Start screen** | Recent projects, or a new project: name, folder, workflow (Podcast / Audiobook / **ADR**), voice preset |
 | **Arrange view** | Timeline; click take lanes **A/B/C** to comp; loop region highlighted |
-| **Channel Strip** | Processing; **Use Picture Lock as Reference** for ADR Match EQ |
+| **Channel Strip** | **Magic** (preset + one Clean-up knob) or **Advanced** (every stage); **Use Picture Lock as Reference** for ADR Match EQ; **Plug-ins (VST3)** inserts |
 | **Transport bar** | `[` loop in, `]` loop out, `\` toggle loop, **P** punch-in, IN/OUT level meters (red LED = clipping, click to reset) |
-| **Track header** | **R** arm (opens the mic, IN meter shows level), **M** mute, **S** solo |
+| **Track header** | **R** arm (opens the mic, IN meter shows level), **M** mute, **S** solo, volume fader (drag, wheel, double-click = 0 dB) |
 | **Picture Lock** | Video preview; **click video** to move playhead |
 
 First launch shows a **Quick tour** (View → Quick Tour to replay).
@@ -86,7 +89,7 @@ First launch shows a **Quick tour** (View → Quick Tour to replay).
 2. **Import Video** → click picture to scrub playhead
 3. Set loop **`[` / `]`**, toggle **`\\`**, rehearse line
 4. **Capture @ Playhead** on noise-only moment
-5. Arm **Dialog** → **P** punch-in (pre-roll, records the loop region, stops by itself; the result is a new take, the old one stays in the lanes) or **`*`** free take
+5. Arm **Dialog** → **P** punch-in (pre-roll, records the loop region once, stops by itself; the result is a new take, the old one stays in the lanes), **`*`** with the loop on = cycle recording (one take per pass), or **`*`** with the loop off = free take
 6. **Use Picture Lock as Reference** → Match EQ
 7. **Export**
 
@@ -134,7 +137,7 @@ Settings: `~/.vox/settings.json`
 |--------|---------|
 | **Import audio** | WAV, FLAC, MP3, OGG, M4A |
 | **Import video** | MP4, MOV, MKV, AVI, WebM |
-| **Export** | WAV/FLAC 24-bit, MP3 (−23 LUFS, ≤ −1 dBTP). Exports the whole project (or the loop region when loop is on); guide/Picture Lock audio is never included |
+| **Export** | WAV/FLAC 24-bit, MP3. Whole project, loop region, or **one file per marker region**. Loudness targets: EBU R128 −23, ACX audiobook −20 (peaks ≤ −3 dB), podcast −16, streaming −14 LUFS; a transparent peak limiter keeps true peak under the ceiling. Guide/Picture Lock audio is never included |
 
 ---
 
@@ -158,6 +161,9 @@ Key modules:
 | `app/audio/device_engine.py` | Live audio engine (sounddevice): playback + recording |
 | `app/audio/engine.py` | Take commit / punch-in logic, count-in |
 | `app/audio/audiofile.py` | Take files (float WAV, memory-mapped) |
+| `app/plugins/host.py` | VST3 hosting (pedalboard): live and export instances, editor |
+| `app/video/proxy.py` | Video proxies (ffmpeg) |
+| `app/ui/export_dialog.py` | Export scope, format, loudness target |
 | `app/legacy/unify/` | Original UnifyAudio core |
 
 ---
@@ -167,4 +173,5 @@ Key modules:
 - **Unify Audio** — `app/legacy/unify/`
 - **Demucs** (optional) — Meta AI, vocal separation
 - **FFmpeg** — [ffmpeg.org](https://ffmpeg.org/)
+- **pedalboard** — Spotify, VST3 hosting (GPLv3)
 - **PySide6**, **numpy**, **scipy**, **soundfile**, **pyloudnorm**

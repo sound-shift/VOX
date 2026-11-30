@@ -16,6 +16,7 @@ from typing import Iterable, Optional
 
 import numpy as np
 
+from app.plugins.host import PluginSlot
 from app.timeline.model import Clip, Marker, Take, Timeline, Track
 
 SCHEMA = [
@@ -92,6 +93,7 @@ MIGRATIONS = [
     ("tracks", "solo", "INTEGER NOT NULL DEFAULT 0"),
     ("tracks", "volume_db", "REAL NOT NULL DEFAULT 0"),
     ("tracks", "monitor_processed", "INTEGER NOT NULL DEFAULT 0"),
+    ("tracks", "plugins", "TEXT"),
 ]
 
 
@@ -116,6 +118,7 @@ class ProjectDatabase:
 
     def connect(self) -> sqlite3.Connection:
         if self.connection is None:
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
             self.connection = sqlite3.connect(self.path)
             self.connection.row_factory = sqlite3.Row
         return self.connection
@@ -150,19 +153,37 @@ class ProjectDatabase:
         return p if p.is_absolute() else (base_dir / p)
 
     # ------------------------------------------------------------------ timeline
-    def save_timeline(self, timeline: Timeline, audio_dir: Path, base_dir: Optional[Path] = None) -> None:
+    def save_timeline(
+        self, timeline: Timeline, audio_dir: Path, base_dir: Optional[Path] = None, *, collect: bool = False
+    ) -> None:
         """Persist the timeline. Takes without a backing file are written to *audio_dir* first.
 
         File paths are stored relative to *base_dir* (default: the project folder) when possible.
+        With *collect*, files living outside *audio_dir* are copied in (Save As / self-contained project).
         """
+
         from app.audio.audiofile import new_take_path, open_take, write_take
 
         self.initialize()
         base_dir = Path(base_dir) if base_dir is not None else self.path.parent
+        audio_dir = Path(audio_dir)
+        copied: dict = {}
         for track in timeline.tracks.values():
             for clip in track.clips:
                 for take in clip.takes:
                     if take.source and Path(take.source).exists():
+                        src = Path(take.source).resolve()
+                        if collect and src.parent != audio_dir.resolve():
+                            dst = copied.get(src)
+                            if dst is None:
+                                audio_dir.mkdir(parents=True, exist_ok=True)
+                                dst = audio_dir / src.name
+                                if dst.exists():
+                                    dst = new_take_path(audio_dir)
+                                shutil.copy2(src, dst)
+                                copied[src] = dst
+                            take.source = str(dst.resolve())
+                            take.data = open_take(dst)
                         continue
                     path = new_take_path(Path(audio_dir))
                     write_take(path, take.data, timeline.sample_rate)
@@ -175,12 +196,14 @@ class ProjectDatabase:
         cur.execute("DELETE FROM takes")
         cur.execute("DELETE FROM markers")
         for track in timeline.tracks.values():
+            plugins = json.dumps([slot.to_json() for slot in track.plugins]) if track.plugins else None
             cur.execute(
-                "INSERT INTO tracks(id, name, color, kind, muted, solo, volume_db, monitor_processed)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO tracks(id, name, color, kind, muted, solo, volume_db, monitor_processed, plugins)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     track.id, track.name, track.color, track.kind,
                     int(track.muted), int(track.solo), float(track.volume_db), int(track.monitor_processed),
+                    plugins,
                 ),
             )
             for clip in track.clips:
@@ -230,6 +253,11 @@ class ProjectDatabase:
                 volume_db=float(row["volume_db"] or 0.0),
                 monitor_processed=bool(row["monitor_processed"]),
             )
+            if row["plugins"]:
+                try:
+                    track.plugins = [PluginSlot.from_json(d) for d in json.loads(row["plugins"])]
+                except (ValueError, TypeError):
+                    track.plugins = []
             timeline.tracks[track.id] = track
         timeline._next_track_id = max(timeline.tracks.keys(), default=0) + 1
         clips_by_id = {}
@@ -288,6 +316,27 @@ class ProjectDatabase:
         if row is None:
             return {} if default is None else default
         return json.loads(row[0])
+
+
+def referenced_audio(timeline: Timeline) -> set:
+    out = set()
+    for track in timeline.tracks.values():
+        for clip in track.clips:
+            for take in clip.takes:
+                if take.source:
+                    out.add(str(Path(take.source).resolve()).lower())
+    return out
+
+
+def unused_audio_files(timeline: Timeline, audio_dir: Path, keep: Iterable[Timeline] = ()) -> list:
+    """WAV files in *audio_dir* that neither *timeline* nor any timeline in *keep* references."""
+    audio_dir = Path(audio_dir)
+    if not audio_dir.exists():
+        return []
+    used = referenced_audio(timeline)
+    for other in keep:
+        used |= referenced_audio(other)
+    return [p for p in sorted(audio_dir.glob("*.wav")) if str(p.resolve()).lower() not in used]
 
 
 class AutosaveManager:

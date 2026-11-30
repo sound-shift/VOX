@@ -38,6 +38,7 @@ class AudioExporter:
         fmt: str,
         mp3_bitrate: int = 192,
         target_lufs: float = loudness.TARGET_LUFS,
+        true_peak_limit: float = loudness.TRUE_PEAK_LIMIT,
     ) -> ExportResult:
         target = Path(target).resolve()
         fmt = fmt.lower()
@@ -45,7 +46,7 @@ class AudioExporter:
             raise ExportError(f"Unsupported format: {fmt}")
         if fmt == "mp3":
             self._check_mp3(mp3_bitrate)
-        normalized, report = loudness.normalize(signal, sr, target_lufs)
+        normalized, report = loudness.normalize(signal, sr, target_lufs, true_peak_limit)
         if fmt == "wav":
             sf.write(target.as_posix(), normalized, sr, subtype="PCM_24", format="WAV")
         elif fmt == "flac":

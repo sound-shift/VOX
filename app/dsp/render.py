@@ -5,8 +5,9 @@ copied) so the audio thread can render while the UI keeps editing.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -30,6 +31,7 @@ class TrackView:
     processed: bool  # run through the chain
     is_guide: bool
     chain_params: Optional[ChainParams] = None
+    plugins: List[Any] = field(default_factory=list)  # LivePlugin-like: .process(x), .latency, .reset()
 
 
 @dataclass
@@ -58,8 +60,12 @@ def snapshot_timeline(
     *,
     bypass: bool = False,
     for_export: bool = False,
+    plugins_for: Optional[Callable[[Any], List[Any]]] = None,
 ) -> MixSnapshot:
-    """Build a mix snapshot. ``chain_params_for(track_id)`` returns params or None (dry)."""
+    """Build a mix snapshot. ``chain_params_for(track_id)`` returns params or None (dry).
+
+    ``plugins_for(track)`` returns the processing objects for the track's enabled inserts.
+    """
     sr = timeline.sample_rate
     audible_ids = {t.id for t in timeline.audible_tracks()}
     views: List[TrackView] = []
@@ -88,17 +94,59 @@ def snapshot_timeline(
                 processed=params is not None,
                 is_guide=track.is_guide,
                 chain_params=params,
+                plugins=list(plugins_for(track)) if (plugins_for is not None and not bypass) else [],
             )
         )
     return MixSnapshot(sr=sr, tracks=views, end_sample=end_sample)
 
 
+def _same_params(a: Optional[ChainParams], b: Optional[ChainParams]) -> bool:
+    if a is b:
+        return True
+    if a is None or b is None:
+        return False
+    for f in dataclasses.fields(a):
+        x, y = getattr(a, f.name), getattr(b, f.name)
+        if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
+            if x is y:
+                continue
+            if x is None or y is None or np.shape(x) != np.shape(y) or not np.array_equal(x, y):
+                return False
+        elif x != y:
+            return False
+    return True
+
+
+class _TrackProc:
+    """Channel strip chain + plugin inserts of one track, with total latency."""
+
+    def __init__(self, track: TrackView, noise_state: Optional[dict]) -> None:
+        self.params = track.chain_params if track.processed else None
+        self.chain: Optional[StreamingChain] = None
+        if self.params is not None:
+            self.chain = StreamingChain(self.params)
+            self.chain.adopt_noise_state(noise_state)
+        self.plugins = list(track.plugins)
+        self.plugin_ids = [id(p) for p in self.plugins]
+        self.latency = (self.chain.latency if self.chain else 0) + sum(int(getattr(p, "latency", 0)) for p in self.plugins)
+
+    def process(self, x: np.ndarray) -> np.ndarray:
+        if self.chain is not None:
+            x = self.chain.process(x)
+        for plugin in self.plugins:
+            x = plugin.process(x)
+        return x
+
+    def noise_state(self) -> Optional[dict]:
+        return self.chain.noise_state() if self.chain is not None else None
+
+
 class BlockRenderer:
     """Renders consecutive blocks of the mix starting at an arbitrary position.
 
-    Processed tracks are fed ``chain.latency`` samples ahead so all tracks stay
-    sample-aligned. After a seek the chain is primed with a short run-up so
-    adaptive stages (noise tracking, de-reverb) start settled.
+    Processed tracks are fed ``latency`` samples ahead (chain + plugins) so all
+    tracks stay sample-aligned. After a seek the chain is primed with a short
+    run-up so adaptive stages (noise tracking, de-reverb) start settled.
     """
 
     PRIME_SEC = 0.3
@@ -109,44 +157,69 @@ class BlockRenderer:
         self.snapshot = snapshot
         self.pos = start_sample
         self.prime_sec = prime_sec
-        self._chains: Dict[int, StreamingChain] = {}
-        self._reset_chains()
+        self._procs: Dict[int, _TrackProc] = {}
+        self._reset_procs(full=True)
 
-    def _reset_chains(self) -> None:
-        for track_id, old in self._chains.items():
-            state = old.noise_state()
-            if state is not None:
-                BlockRenderer._noise_states[track_id] = state
-        self._chains.clear()
-        sr = self.snapshot.sr
+    @staticmethod
+    def _needs_proc(track: TrackView) -> bool:
+        return track.audible and ((track.processed and track.chain_params is not None) or bool(track.plugins))
+
+    def _save_noise(self, track_id: int, proc: _TrackProc) -> None:
+        state = proc.noise_state()
+        if state is not None:
+            BlockRenderer._noise_states[track_id] = state
+
+    def _reset_procs(self, full: bool) -> None:
+        """(Re)build per-track processors. Unless *full*, unchanged ones keep running seamlessly."""
+        old = self._procs
+        self._procs = {}
         for track in self.snapshot.tracks:
-            if not (track.processed and track.audible and track.chain_params is not None):
+            if not self._needs_proc(track):
                 continue
-            chain = StreamingChain(track.chain_params)
-            chain.adopt_noise_state(BlockRenderer._noise_states.get(track.id))
-            prime = int(self.prime_sec * sr)
-            run_up_start = self.pos - prime
-            # feed [pos - prime, pos + latency): output discarded, chain now ready for pos
-            chain.process(self.snapshot.raw(track, run_up_start, prime + chain.latency))
-            self._chains[track.id] = chain
+            prev = old.pop(track.id, None)
+            if (
+                not full
+                and prev is not None
+                and _same_params(prev.params, track.chain_params if track.processed else None)
+                and prev.plugin_ids == [id(p) for p in track.plugins]
+            ):
+                self._procs[track.id] = prev
+                continue
+            if prev is not None:
+                self._save_noise(track.id, prev)
+            if full or prev is None:
+                for plugin in track.plugins:
+                    reset = getattr(plugin, "reset", None)
+                    if reset is not None:
+                        reset()
+            proc = _TrackProc(track, BlockRenderer._noise_states.get(track.id))
+            prime = int(self.prime_sec * self.snapshot.sr)
+            # feed [pos - prime, pos + latency): output discarded, processor now ready for pos
+            run_up = self.snapshot.raw(track, self.pos - prime, prime + proc.latency)
+            step = 8192
+            for i in range(0, len(run_up), step):
+                proc.process(run_up[i : i + step])
+            self._procs[track.id] = proc
+        for track_id, proc in old.items():
+            self._save_noise(track_id, proc)
 
     def seek(self, start_sample: int) -> None:
         self.pos = start_sample
-        self._reset_chains()
+        self._reset_procs(full=True)
 
     def replace_snapshot(self, snapshot: MixSnapshot) -> None:
         """Swap in a new timeline/params snapshot at the current position."""
         self.snapshot = snapshot
-        self._reset_chains()
+        self._reset_procs(full=False)
 
     def render(self, n: int) -> np.ndarray:
         out = np.zeros(n, dtype=np.float32)
         for track in self.snapshot.tracks:
             if not track.audible:
                 continue
-            chain = self._chains.get(track.id)
-            if chain is not None:
-                block = chain.process(self.snapshot.raw(track, self.pos + chain.latency, n))
+            proc = self._procs.get(track.id)
+            if proc is not None:
+                block = proc.process(self.snapshot.raw(track, self.pos + proc.latency, n))
             else:
                 block = self.snapshot.raw(track, self.pos, n)
             if track.gain != 1.0:

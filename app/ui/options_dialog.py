@@ -21,6 +21,7 @@ class OptionsDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         tabs = QtWidgets.QTabWidget(self)
         tabs.addTab(self._build_audio_tab(), "Audio")
+        tabs.addTab(self._build_media_tab(), "Plugins && Video")
 
         autosave_tab = QtWidgets.QWidget()
         autosave_layout = QtWidgets.QFormLayout(autosave_tab)
@@ -111,17 +112,58 @@ class OptionsDialog(QtWidgets.QDialog):
         self.spin_postroll.setSuffix(" s")
         self.spin_postroll.setValue(float(get("postroll_sec", 0.5)))
 
+        self.spin_channel = QtWidgets.QSpinBox()
+        self.spin_channel.setRange(1, 64)
+        self.spin_channel.setValue(int(get("input_channel", 1) or 1))
+        self.spin_channel.setToolTip("Which input of the interface the microphone is plugged into (1 = first)")
+
         self.chk_beeps = QtWidgets.QCheckBox("Count-in beeps before recording (heard only in headphones)")
         self.chk_beeps.setChecked(bool(get("countdown_beeps", True)))
 
         form.addRow("Driver", self.combo_api)
         form.addRow("Microphone", self.combo_in)
+        form.addRow("Input channel", self.spin_channel)
         form.addRow("Output", self.combo_out)
         form.addRow("Buffer", self.combo_latency)
         form.addRow("Record offset", self.spin_offset)
         form.addRow("Pre-roll", self.spin_preroll)
         form.addRow("Post-roll (punch)", self.spin_postroll)
         form.addRow(self.chk_beeps)
+        asio_hint = QtWidgets.QLabel(
+            "Tip: pick “ASIO” as the driver for the lowest latency with an audio interface. "
+            "ASIO drivers usually allow one app at a time."
+        )
+        asio_hint.setWordWrap(True)
+        asio_hint.setStyleSheet("color: #8a8f98; font-size: 10px;")
+        form.addRow(asio_hint)
+        return tab
+
+    def _build_media_tab(self) -> QtWidgets.QWidget:
+        tab = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(tab)
+        self.edit_vst_dirs = QtWidgets.QPlainTextEdit()
+        self.edit_vst_dirs.setPlaceholderText("Extra VST3 folders, one per line")
+        self.edit_vst_dirs.setPlainText("\n".join(self.settings.get_option("plugins", "extra_dirs", []) or []))
+        self.edit_vst_dirs.setFixedHeight(70)
+        from app.plugins.host import default_plugin_dirs, pedalboard_available
+
+        std = ", ".join(str(d) for d in default_plugin_dirs()) or "—"
+        status = "VST3 hosting ready" if pedalboard_available() else "VST3 hosting needs the 'pedalboard' package"
+        info = QtWidgets.QLabel(f"{status}. Always scanned: {std}")
+        info.setWordWrap(True)
+        info.setStyleSheet("color: #8a8f98; font-size: 10px;")
+        form.addRow("VST3 folders", self.edit_vst_dirs)
+        form.addRow(info)
+
+        self.chk_proxy = QtWidgets.QCheckBox("Play video through a lightweight proxy (smooth scrubbing)")
+        self.chk_proxy.setChecked(bool(self.settings.get_option("video", "use_proxy", True)))
+        self.combo_proxy = QtWidgets.QComboBox()
+        for h in (360, 540, 720):
+            self.combo_proxy.addItem(f"{h}p", h)
+        idx = self.combo_proxy.findData(int(self.settings.get_option("video", "proxy_height", 540) or 540))
+        self.combo_proxy.setCurrentIndex(max(0, idx))
+        form.addRow(self.chk_proxy)
+        form.addRow("Proxy size", self.combo_proxy)
         return tab
 
     def _fill_devices(self) -> None:
@@ -159,6 +201,11 @@ class OptionsDialog(QtWidgets.QDialog):
         s.set_option("audio", "preroll_sec", self.spin_preroll.value())
         s.set_option("audio", "postroll_sec", self.spin_postroll.value())
         s.set_option("audio", "countdown_beeps", self.chk_beeps.isChecked())
+        s.set_option("audio", "input_channel", self.spin_channel.value())
+        dirs = [line.strip() for line in self.edit_vst_dirs.toPlainText().splitlines() if line.strip()]
+        s.set_option("plugins", "extra_dirs", dirs)
+        s.set_option("video", "use_proxy", self.chk_proxy.isChecked())
+        s.set_option("video", "proxy_height", self.combo_proxy.currentData())
         s.set_option("autosave", "interval_sec", self.spin_interval.value())
         s.set_option("autosave", "slots", self.spin_slots.value())
         for action, edit in self._hotkey_edits.items():

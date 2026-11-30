@@ -195,17 +195,57 @@ def gain_to_target(signal: Sequence[float] | np.ndarray, sr: int, target_lufs: f
     return float(10 ** ((target_lufs - current) / 20.0))
 
 
+def peak_limit(y: np.ndarray, sr: int, ceiling_db: float, *, max_reduction_db: float = 6.0) -> np.ndarray:
+    """Look-ahead peak limiter (offline, vectorised).
+
+    The gain curve is the minimum of the needed gain over a 50 ms hold window,
+    smoothed over 25 ms; smoothing a hold-minimum never exceeds the needed gain,
+    so samples land at or under *ceiling_db* (sample peak; true peak is re-checked
+    by the caller).
+    """
+    from scipy.ndimage import minimum_filter1d, uniform_filter1d
+
+    ceiling = 10 ** (ceiling_db / 20.0)
+    floor_gain = 10 ** (-max_reduction_db / 20.0)
+    a = np.abs(y)
+    need = np.minimum(1.0, ceiling / np.maximum(a, 1e-12)).astype(np.float32)
+    if need.min() >= 1.0:
+        return y
+    need = np.maximum(need, np.float32(floor_gain))
+    hold = max(3, int(0.05 * sr) | 1)
+    g = minimum_filter1d(need, size=hold, mode="nearest")
+    g = uniform_filter1d(g, size=max(3, hold // 2), mode="nearest")
+    return (y * g).astype(np.float32)
+
+
 def normalize(
     signal: Sequence[float] | np.ndarray,
     sr: int,
     target_lufs: float = TARGET_LUFS,
     true_peak_limit: float = TRUE_PEAK_LIMIT,
+    limit_db: float = 6.0,
 ) -> Tuple[np.ndarray, LoudnessReport]:
-    """Normalize to *target_lufs*; if the true peak would exceed the ceiling, the ceiling wins."""
+    """Normalize to *target_lufs*.
+
+    Peaks that would cross the true-peak ceiling are first caught by a transparent
+    peak limiter (at most *limit_db* of gain reduction, 0 disables it); whatever is
+    still over the ceiling is solved by lowering the whole file — the ceiling wins.
+    """
     x = _as_array(signal)
     gain = gain_to_target(x, sr, target_lufs)
     y = x * np.float32(gain)
     tp = true_peak(y)
+    if tp > true_peak_limit and limit_db > 0:
+        ceiling = true_peak_limit - 0.3
+        # limiting lowers loudness a little: re-level and limit again (converges in 2-3 rounds)
+        for _ in range(3):
+            y = peak_limit(y, sr, ceiling, max_reduction_db=limit_db)
+            level = integrated_loudness(y, sr)
+            if not np.isfinite(level) or abs(level - target_lufs) < 0.1:
+                break
+            y = y * np.float32(10 ** ((target_lufs - level) / 20.0))
+        y = peak_limit(y, sr, ceiling, max_reduction_db=limit_db)
+        tp = true_peak(y)
     if tp > true_peak_limit:
         y = y * np.float32(10 ** ((true_peak_limit - 0.1 - tp) / 20.0))
     y = np.clip(y, -1.0, 1.0).astype(np.float32)

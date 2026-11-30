@@ -26,17 +26,21 @@ from app.dsp.realtime import ChainParams
 from app.dsp.render import MixSnapshot, render_offline, snapshot_timeline, ClipView
 from app.dsp.workflows import get_workflow
 from app.export.audio import AudioExporter, ExportError
-from app.project.database import AutosaveManager, ProjectDatabase, audio_dir_for
+from app.plugins.host import PluginHost, PluginSlot, default_plugin_dirs, find_vst3, pedalboard_available, plugin_names
+from app.project.database import AutosaveManager, ProjectDatabase, audio_dir_for, unused_audio_files
 from app.settings.storage import SettingsStorage
 from app.timeline.model import TRACK_GUIDE, Clip, Take, Timeline
 from app.timeline.undo import UndoStack
 from app.ui.arrange_view import ArrangeView
+from app.ui.export_dialog import ExportDialog
 from app.ui.options_dialog import OptionsDialog
+from app.ui.start_screen import recent_projects, remember_project
 from app.ui.palette import TRACK_COLORS
 from app.ui.process_panel import ProcessPanel
 from app.ui.transport_bar import TransportBar
 from app.ui.video_panel import VideoPanel
 from app.ui.workflow_tips import WorkflowTipsBar
+from app.video.proxy import existing_proxy, make_proxy
 from app.video.session import VideoSession
 
 VIDEO_IMPORT_FILTER = "Video (*.mp4 *.mov *.mkv *.avi *.webm *.m4v);;All files (*.*)"
@@ -121,6 +125,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.transport = Transport(self.timeline)
         self.engine = AudioEngine(self.timeline.sample_rate)
         self.engine.choice = self._device_choice()
+        self.plugins = PluginHost(self.timeline.sample_rate)
+        self._close_after_editor = False
+        self._cycle_status = None
         self.exporter = AudioExporter()
 
         self._build_ui()
@@ -179,6 +186,7 @@ class MainWindow(QtWidgets.QMainWindow):
             output_name=g("output_device"),
             latency=g("latency", "high") or "high",
             latency_offset_ms=float(g("latency_offset_ms", 0.0) or 0.0),
+            input_channel=int(g("input_channel", 1) or 1),
         )
 
     def _build_ui(self) -> None:
@@ -223,6 +231,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.process_panel.captureNoiseRequested.connect(self.capture_noise_sample)
         self.process_panel.pictureLockReferenceRequested.connect(self.use_picture_lock_reference)
         self.process_panel.isolateOfflineRequested.connect(self.isolate_take_offline)
+        self.process_panel.presetChosen.connect(self._on_preset_chosen)
+        self.process_panel.pluginAddRequested.connect(self.add_plugin)
+        self.process_panel.pluginEditRequested.connect(self.edit_plugin)
+        self.process_panel.pluginRemoveRequested.connect(self.remove_plugin)
+        self.process_panel.pluginMoveRequested.connect(self.move_plugin)
+        self.process_panel.pluginToggled.connect(self.toggle_plugin)
+        self.arrange_view.volumeChanged.connect(self._on_volume_changed)
+        self.arrange_view.volumeCommitted.connect(self._on_volume_committed)
 
     def _create_menus(self) -> None:
         bar = self.menuBar()
@@ -231,6 +247,9 @@ class MainWindow(QtWidgets.QMainWindow):
         file_menu.addAction("Open…", self.open_project)
         file_menu.addAction("Save", self.save_project)
         file_menu.addAction("Save As…", self.save_project_as)
+        self.recent_menu = file_menu.addMenu("Open Recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        file_menu.addAction("Clean Up Unused Audio…", self.clean_unused_audio)
         file_menu.addSeparator()
         file_menu.addAction("Import Audio…", self.import_audio)
         file_menu.addAction("Import Video…", self.import_video)
@@ -318,6 +337,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if hasattr(self, "_params_timer"):
             self._params_timer.start()
 
+    def _on_preset_chosen(self, key: str) -> None:
+        if key and key != self._current_preset:
+            self.apply_preset(key)
+            self._mark_dirty()
+
     def _processing_options(self) -> ProcessingOptions:
         state = self.process_panel.processing_state()
         ref = self.settings.get_option("processing", "reference_file")
@@ -362,11 +386,20 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _build_snapshot(self, *, for_export: bool = False, exclude_from: Optional[tuple[int, float]] = None) -> MixSnapshot:
         opts = self._processing_options()
+        if for_export:
+            plugins_for = lambda track: [  # noqa: E731
+                lp for lp in (self.plugins.fresh(slot) for slot in track.plugins if slot.enabled) if lp is not None
+            ]
+        else:
+            plugins_for = lambda track: [  # noqa: E731
+                lp for lp in (self.plugins.live(slot) for slot in track.plugins if slot.enabled) if lp is not None
+            ]
         snap = snapshot_timeline(
             self.timeline,
             lambda tid: self._chain_params_for(tid, opts),
             bypass=self.recorder.bypass_processing,
             for_export=for_export,
+            plugins_for=plugins_for if pedalboard_available() else None,
         )
         if exclude_from is not None:
             # while recording, the record track's old material is muted from the record point on
@@ -454,6 +487,10 @@ class MainWindow(QtWidgets.QMainWindow):
         span = self.engine.recording_span()
         if span is not None and self._record_track_id is not None:
             self.arrange_view.set_recording((self._record_track_id, span[0], span[1]))
+        n_pass = self.engine.cycle_pass()
+        if n_pass is not None and pos >= (self._loop_in or 0.0) and n_pass != self._cycle_status:
+            self._cycle_status = n_pass
+            self._set_status(f"\u25cf Cycle recording \u2014 pass {n_pass} (every pass becomes a take) \u2014 Space to stop")
 
     # ================================================================== transport
     def _loop_tuple(self) -> Optional[tuple[float, float]]:
@@ -532,6 +569,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.engine.is_recording:
             self._stop_transport()
             return
+        loop = self._loop_tuple()
+        if loop is not None and loop[1] - loop[0] >= 0.5:
+            # loop on: cycle recording — the region repeats, every pass is a new take
+            self._start_recording(loop[0], punch_out=None, cycle=loop)
+            return
         self._start_recording(self.transport.position, punch_out=None)
 
     def punch_record(self) -> None:
@@ -544,7 +586,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._start_recording(self.transport.position, punch_out=None)
             self._set_status("Punch-in without loop region: recording until Stop (set [ and ] for auto punch-out)")
 
-    def _start_recording(self, start_sec: float, punch_out: Optional[float]) -> None:
+    def _start_recording(self, start_sec: float, punch_out: Optional[float], cycle: Optional[tuple] = None) -> None:
         track_id = self._selected_track_id()
         if track_id is None:
             QtWidgets.QMessageBox.information(self, "Record", "Add or select a track first")
@@ -575,6 +617,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 beeps=bool(g("countdown_beeps", True)),
                 punch_out_sec=punch_out,
                 postroll_sec=float(g("postroll_sec", 0.5)),
+                cycle=cycle,
             )
         except EngineError as exc:
             self.transport_bar.set_recording(False)
@@ -584,8 +627,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.transport.play()
         self.transport_bar.set_recording(True)
         self.transport_bar.set_playing(True)
-        where = f"{start_sec:.1f}–{punch_out:.1f}s" if punch_out is not None else f"from {start_sec:.1f}s"
-        self._set_status(f"● Recording {track.name} {where} — Space/● to stop")
+        self._cycle_status = None
+        if cycle is not None:
+            where = f"cycle {cycle[0]:.1f}\u2013{cycle[1]:.1f}s"
+        elif punch_out is not None:
+            where = f"{start_sec:.1f}\u2013{punch_out:.1f}s"
+        else:
+            where = f"from {start_sec:.1f}s"
+        self._set_status(f"\u25cf Recording {track.name} {where} \u2014 Space/\u25cf to stop")
 
     def _commit_recording(self, result) -> None:
         track_id = self._record_track_id
@@ -599,6 +648,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._set_status("Recording too short — discarded")
             return
         data = open_take(result.path)
+        if result.cycle_len:
+            self._commit_cycle(track_id, result, data)
+            return
         lufs = loudness.estimate_loudness(data, self.timeline.sample_rate)
         self._undo_push()
         rec = self.recorder.commit(
@@ -619,6 +671,42 @@ class MainWindow(QtWidgets.QMainWindow):
         clip_warn = " · CLIPPING — lower the mic gain" if peak >= 0.989 else ""
         self._set_status(f"Recorded {secs:.1f}s ({kind}){extra}{clip_warn}")
 
+    def _commit_cycle(self, track_id: int, result, data: np.ndarray) -> None:
+        """Split a cycle recording into passes; each complete pass becomes a take of the loop clip."""
+        from app.audio.audiofile import write_take
+
+        sr = self.timeline.sample_rate
+        length = int(result.cycle_len)
+        passes = []
+        for k in range(0, len(data), length):
+            chunk = data[k : k + length]
+            if len(chunk) >= length or len(chunk) >= max(int(0.5 * sr), length // 2):
+                passes.append(np.asarray(chunk, dtype=np.float32))
+        if not passes:
+            self._set_status("Cycle recording too short \u2014 nothing kept")
+            return
+        self._undo_push()
+        for chunk in passes:
+            path = new_take_path(self._audio_dir(), prefix="cycle")
+            write_take(path, chunk, sr)
+            take_data = open_take(path)
+            lufs = loudness.estimate_loudness(take_data, sr)
+            self.recorder.commit(
+                track_id, result.start_sec, take_data,
+                source=str(path.resolve()) if len(chunk) == length else None,
+                lufs=float(lufs) if np.isfinite(lufs) else None,
+            )
+        try:
+            result.path.unlink()  # the continuous file is now split into per-pass files
+        except OSError:
+            pass
+        self.transport.locate(result.start_sec)
+        self.arrange_view.set_playhead(self.transport.position)
+        self._sync_transport_time()
+        self._timeline_changed()
+        extra = f" \u00b7 {result.overflows} input dropouts!" if result.overflows else ""
+        self._set_status(f"Cycle recording: {len(passes)} pass(es) \u2192 takes (click the lanes to choose){extra}")
+
     # ================================================================== tracks
     def _selected_track_id(self) -> Optional[int]:
         track_id = self.arrange_view.selected_track_id
@@ -632,7 +720,142 @@ class MainWindow(QtWidgets.QMainWindow):
         track = self.timeline.tracks[track_id]
         self.transport_bar.set_armed(track.armed)
         self.process_panel.set_monitor_checked(track.monitor_processed)
+        self._refresh_plugin_list()
         self._set_status(f"Track: {track.name}")
+
+    # ================================================================== volume
+    def _on_volume_changed(self, track_id: int, db: float) -> None:
+        self._mark_dirty()
+        self._params_timer.start()
+
+    def _on_volume_committed(self, track_id: int, old_db: float, new_db: float) -> None:
+        track = self.timeline.tracks.get(track_id)
+        if track is None:
+            return
+        track.volume_db = old_db
+        self._undo_push()
+        track.volume_db = new_db
+        self._set_status(f"{track.name}: {new_db:+.1f} dB")
+
+    # ================================================================== plug-ins
+    def _selected_track(self):
+        tid = self._selected_track_id()
+        return self.timeline.tracks.get(tid) if tid is not None else None
+
+    def _refresh_plugin_list(self) -> None:
+        track = self._selected_track()
+        rows = []
+        if track is not None:
+            for slot in track.plugins:
+                rows.append((slot.name or Path(slot.path).stem, slot.enabled, self.plugins.error(slot)))
+        self.process_panel.set_plugins(rows)
+
+    def _plugins_changed(self, *, undo_done: bool = True) -> None:
+        live = {slot.uid for t in self.timeline.tracks.values() for slot in t.plugins}
+        self.plugins.retain_only(live)
+        self._refresh_plugin_list()
+        self._mark_dirty()
+        self._push_snapshot()
+
+    def _scan_plugins(self) -> list:
+        extra = [Path(d) for d in (self.settings.get_option("plugins", "extra_dirs", []) or [])]
+        return find_vst3(default_plugin_dirs() + extra)
+
+    def add_plugin(self) -> None:
+        track = self._selected_track()
+        if track is None:
+            return
+        if not pedalboard_available():
+            QtWidgets.QMessageBox.information(
+                self, "Plug-ins", "VST3 hosting needs the 'pedalboard' package:\n\npip install pedalboard"
+            )
+            return
+        menu = QtWidgets.QMenu(self)
+        found = self._scan_plugins()
+        for path in found:
+            act = menu.addAction(path.stem)
+            act.setData(str(path))
+        if found:
+            menu.addSeparator()
+        browse = menu.addAction("Browse for a .vst3 file\u2026")
+        chosen = menu.exec(QtGui.QCursor.pos())
+        if chosen is None:
+            return
+        if chosen is browse:
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "VST3 plug-in", "", "VST3 (*.vst3)")
+            if not path:
+                return
+        else:
+            path = chosen.data()
+        sub = None
+        try:
+            names = plugin_names(path)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Plug-ins", f"Could not load {Path(path).name}:\n{exc}")
+            return
+        if len(names) > 1:
+            sub, ok = QtWidgets.QInputDialog.getItem(self, "Plug-in", "This file contains several plug-ins:", names, 0, False)
+            if not ok:
+                return
+        slot = PluginSlot(path=str(path), name=sub or (names[0] if names else Path(path).stem), plugin_name=sub)
+        if self.plugins.live(slot) is None:
+            QtWidgets.QMessageBox.warning(self, "Plug-ins", f"Could not load {slot.name}:\n{self.plugins.error(slot)}")
+            self.plugins.forget(slot.uid)
+            return
+        self._undo_push()
+        track.plugins.append(slot)
+        self._plugins_changed()
+        self.process_panel.select_plugin_row(len(track.plugins) - 1)
+        lat = self.plugins.live(slot).latency
+        self._set_status(f"Inserted {slot.name} on {track.name}" + (f" (latency {lat} samples, compensated)" if lat else ""))
+
+    def edit_plugin(self, index: int) -> None:
+        track = self._selected_track()
+        if track is None or not (0 <= index < len(track.plugins)):
+            return
+        slot = track.plugins[index]
+        if self.plugins.editor_open:
+            self._set_status("Close the open plug-in window first")
+            return
+        try:
+            self._set_status(f"{slot.name} editor open \u2014 close its window to return")
+            self.plugins.show_editor(slot)  # nested message loop; the app keeps running
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Plug-ins", f"Could not open {slot.name}:\n{exc}")
+            return
+        self._mark_dirty()
+        self._set_status(f"{slot.name} settings kept")
+        if self._close_after_editor:
+            QtCore.QTimer.singleShot(0, self.close)
+
+    def remove_plugin(self, index: int) -> None:
+        track = self._selected_track()
+        if track is None or not (0 <= index < len(track.plugins)):
+            return
+        self.plugins.capture(track.plugins[index])
+        self._undo_push()
+        slot = track.plugins.pop(index)
+        self._plugins_changed()
+        self._set_status(f"Removed {slot.name}")
+
+    def move_plugin(self, index: int, delta: int) -> None:
+        track = self._selected_track()
+        if track is None:
+            return
+        j = index + delta
+        if not (0 <= index < len(track.plugins) and 0 <= j < len(track.plugins)):
+            return
+        self._undo_push()
+        track.plugins[index], track.plugins[j] = track.plugins[j], track.plugins[index]
+        self._plugins_changed()
+        self.process_panel.select_plugin_row(j)
+
+    def toggle_plugin(self, index: int, enabled: bool) -> None:
+        track = self._selected_track()
+        if track is None or not (0 <= index < len(track.plugins)):
+            return
+        track.plugins[index].enabled = enabled
+        self._plugins_changed()
 
     def toggle_arm_selected(self) -> None:
         track_id = self._selected_track_id()
@@ -693,11 +916,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def undo(self) -> None:
         if self._undo.undo(self.timeline):
             self._timeline_changed()
+            self._refresh_plugin_list()
             self._set_status("Undo")
 
     def redo(self) -> None:
         if self._undo.redo(self.timeline):
             self._timeline_changed()
+            self._refresh_plugin_list()
             self._set_status("Redo")
 
     def _clip_at_playhead(self, track_id: int, *, fallback_first: bool = True) -> tuple[Optional[Clip], float]:
@@ -936,12 +1161,25 @@ class MainWindow(QtWidgets.QMainWindow):
         sr = self.timeline.sample_rate
         audio_dir = self._audio_dir()
 
+        use_proxy = bool(self.settings.get_option("video", "use_proxy", True))
+        proxy_h = int(self.settings.get_option("video", "proxy_height", 540) or 540)
+        proxy_dir = self._proxy_dir()
+
         def work(progress, cancelled):
-            return self.video_session.load(video_path, audio_dir, sr)
+            data_sr = self.video_session.load(video_path, audio_dir, sr)
+            proxy = None
+            if use_proxy:
+                try:
+                    proxy = make_proxy(video_path, proxy_dir, proxy_h, progress=progress, cancelled=cancelled)
+                except InterruptedError:
+                    raise
+                except Exception:
+                    proxy = None  # play the original instead
+            return data_sr, proxy
 
         def done(result):
-            data, _sr = result
-            self.video_panel.load(video_path)
+            (data, _sr), proxy = result
+            self.video_panel.load(proxy or video_path)
             self.video_panel.set_muted(True)
             self._undo_push()
             track = self._ensure_picture_track()
@@ -956,56 +1194,74 @@ class MainWindow(QtWidgets.QMainWindow):
             self._timeline_changed()
             self._set_status(f"Video loaded: {video_path.name} ({duration:.1f}s)")
 
-        self._run_task(f"Extracting audio from {video_path.name}…", work, done, determinate=False)
+        label = "Extracting audio and building a video proxy" if use_proxy else "Extracting audio"
+        self._run_task(f"{label} \u2014 {video_path.name}\u2026", work, done, determinate=use_proxy)
 
     def export_audio(self) -> None:
         if self.engine.is_playing:
             self._stop_transport()
-        snapshot = self._build_snapshot(for_export=True)
-        export_tracks = [t for t in snapshot.tracks if t.audible and not t.is_guide and t.clips]
-        if not export_tracks:
+        voice = [t for t in self.timeline.audible_tracks() if not t.is_guide and t.clips]
+        if not voice:
             QtWidgets.QMessageBox.warning(self, "Export", "Nothing to export (voice tracks are empty or muted)")
             return
+        content = (min(c.start for t in voice for c in t.clips), max(c.end for t in voice for c in t.clips))
+        dlg = ExportDialog(
+            self,
+            content=content,
+            loop=self._loop_tuple(),
+            markers=[(m.position, m.name) for m in self.timeline.markers.values()],
+            default_dir=Path(self.settings.get_option("export", "last_dir", "") or (self.project_path.parent if self.project_path else Path.home())),
+            default_name=self.project_path.stem if self.project_path else "VOX export",
+            last_target=float(self.settings.get_option("export", "target_lufs", -23.0) or -23.0),
+            last_format=self.settings.get_option("export", "format", "wav") or "wav",
+        )
+        if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted or dlg.plan is None:
+            return
+        plan = dlg.plan
+        self.settings.set_option("export", "target_lufs", plan.target_lufs)
+        self.settings.set_option("export", "format", plan.fmt)
+        self.settings.set_option("export", "last_dir", str(plan.jobs[0].path.parent))
+        snapshot = self._build_snapshot(for_export=True)  # fresh plug-in instances, loaded on this thread
         for tv in snapshot.tracks:
             if tv.is_guide:
                 tv.audible = False  # the picture's own audio is never part of the export
         sr = snapshot.sr
-        loop = self._loop_tuple()
-        if loop:
-            start, end = int(loop[0] * sr), int(loop[1] * sr)
-            scope = f"loop {loop[0]:.1f}–{loop[1]:.1f}s"
-        else:
-            start = min(c.start for t in export_tracks for c in t.clips)
-            end = max(c.end for t in export_tracks for c in t.clips)
-            scope = "whole project"
-        default_name = (self.project_path.stem if self.project_path else "VOX export") + ".wav"
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, f"Export ({scope})", str(Path.home() / default_name), "Audio (*.wav *.flac *.mp3)"
-        )
-        if not path:
-            return
-        suffix = Path(path).suffix.lower().lstrip(".")
-        if suffix not in {"wav", "flac", "mp3"}:
-            path += ".wav"
-            suffix = "wav"
         bitrate = self.settings.get_option("audio", "mp3_bitrate", 192)
+        tp_limit = -3.5 if abs(plan.target_lufs + 20.0) < 0.01 else loudness.TRUE_PEAK_LIMIT  # ACX: peaks <= -3 dB
+        jobs = plan.jobs
 
         def work(progress, cancelled):
-            mix = render_offline(snapshot, start, end, progress=lambda f: progress(f * 0.9), cancelled=cancelled)
-            result = self.exporter.export(mix, sr, Path(path), suffix, mp3_bitrate=bitrate)
+            results = []
+            for i, job in enumerate(jobs):
+                job.path.parent.mkdir(parents=True, exist_ok=True)
+                base = i / len(jobs)
+                span = 1.0 / len(jobs)
+                mix = render_offline(
+                    snapshot, int(job.start * sr), int(job.end * sr),
+                    progress=lambda f, b=base, w=span: progress(b + f * w * 0.9), cancelled=cancelled,
+                )
+                results.append(
+                    self.exporter.export(
+                        mix, sr, job.path, plan.fmt, mp3_bitrate=bitrate,
+                        target_lufs=plan.target_lufs, true_peak_limit=tp_limit,
+                    )
+                )
             progress(1.0)
-            return result
+            return results
 
-        def done(result):
-            r = result.report
-            QtWidgets.QMessageBox.information(
-                self,
-                "Export complete",
-                f"Saved to {result.path}\n\nScope: {scope}\nLoudness: {r.integrated_lufs:.1f} LUFS "
-                f"(target {r.target_lufs:.0f})\nTrue peak: {r.true_peak:.1f} dBTP\nLRA: {r.loudness_range:.1f} LU",
-            )
+        def done(results):
+            if len(results) == 1:
+                r = results[0].report
+                text = (
+                    f"Saved to {results[0].path}\n\nLoudness: {r.integrated_lufs:.1f} LUFS (target {r.target_lufs:.0f})\n"
+                    f"True peak: {r.true_peak:.1f} dBTP\nLRA: {r.loudness_range:.1f} LU"
+                )
+            else:
+                lines = [f"{res.path.name}: {res.report.integrated_lufs:.1f} LUFS, {res.report.true_peak:.1f} dBTP" for res in results]
+                text = f"{len(results)} files in {results[0].path.parent}\n\n" + "\n".join(lines[:12])
+            QtWidgets.QMessageBox.information(self, "Export complete", text)
 
-        self._run_task(f"Exporting {scope}…", work, done, determinate=True)
+        self._run_task(f"Exporting {len(jobs)} file(s)\u2026", work, done, determinate=True)
 
     def _run_task(self, label: str, fn: Callable, on_done: Callable, *, determinate: bool) -> None:
         dlg = QtWidgets.QProgressDialog(label, "Cancel", 0, 1000 if determinate else 0, self)
@@ -1105,9 +1361,19 @@ class MainWindow(QtWidgets.QMainWindow):
         meta = db.load_setting("video_path")
         path_str = meta.get("path") if isinstance(meta, dict) else None
         if path_str and Path(path_str).exists():
-            self.video_panel.load(Path(path_str))
+            video = Path(path_str)
+            shown = video
+            if self.settings.get_option("video", "use_proxy", True):
+                h = int(self.settings.get_option("video", "proxy_height", 540) or 540)
+                shown = existing_proxy(video, self._proxy_dir(), h) or video
+            self.video_panel.load(shown)
             self.video_panel.set_muted(True)
-            self.video_session.video_path = Path(path_str)
+            self.video_session.video_path = video
+
+    def _proxy_dir(self) -> Path:
+        if self.project_path:
+            return self.project_path.parent / f"{self.project_path.stem}_proxy"
+        return Path.cwd() / "VOX_proxy"
 
     def _persist_video_path(self) -> None:
         if self.database:
@@ -1169,34 +1435,64 @@ class MainWindow(QtWidgets.QMainWindow):
         self._dirty = False
         self._update_title()
 
-    def open_project(self) -> None:
+    def open_project(self, path: Optional[Path] = None) -> None:
         if not self._confirm_discard():
             return
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Open project", str(self._default_projects_dir()), "VOX Project (*.voxproj)"
-        )
         if not path:
-            return
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Open project", str(self._default_projects_dir()), "VOX Project (*.voxproj)"
+            )
+            if not path:
+                return
         self._switch_project(Path(path))
         self.video_session.clear()
         self.video_panel.clear()
         self._load_project_if_exists()
         self._offer_autosave_recovery()
+        session = self.saved_session()
+        if session:
+            self.restore_session(session)
+            self._dirty = False
+            self._update_title()
+        remember_project(self.settings, Path(path))
 
-    def save_project(self, show_message: bool = True) -> bool:
+    def saved_session(self) -> Optional[dict]:
+        if self.database and self.project_path and self.project_path.exists():
+            value = self.database.load_setting("session")
+            return value if isinstance(value, dict) else None
+        return None
+
+    def restore_session(self, session: dict) -> None:
+        """Workflow, preset and every knob as they were saved with the project."""
+        self.apply_workflow(session.get("mode", self.mode))
+        self.apply_preset(session.get("preset", self._current_preset))
+        panel = session.get("panel")
+        if isinstance(panel, dict):
+            self.process_panel.import_state(panel)
+        elif "magic" in session:
+            self.process_panel.set_magic_mode(bool(session["magic"]))
+
+    def save_project(self, show_message: bool = True, *, collect: bool = False) -> bool:
         if not self.database or not self.project_path:
             return False
         if self.engine.is_recording:
             self._set_status("Stop recording before saving")
             return False
         try:
-            self.database.save_timeline(self.timeline, audio_dir_for(self.project_path))
+            for track in self.timeline.tracks.values():
+                self.plugins.capture_all(track.plugins)
+            self.database.save_timeline(self.timeline, audio_dir_for(self.project_path), collect=collect)
             self._persist_video_path()
+            self.database.save_setting(
+                "session",
+                {"mode": self.mode, "preset": self._current_preset, "panel": self.process_panel.export_state()},
+            )
         except Exception as exc:
             QtWidgets.QMessageBox.critical(self, "Save failed", str(exc))
             return False
         self._dirty = False
         self._update_title()
+        remember_project(self.settings, self.project_path)
         if show_message:
             self._set_status(f"Saved {self.project_path.name}")
         return True
@@ -1210,7 +1506,46 @@ class MainWindow(QtWidgets.QMainWindow):
         if not path.endswith(".voxproj"):
             path += ".voxproj"
         self._switch_project(Path(path))
-        self.save_project()
+        # self-contained copy: takes that live in the old project's folder are copied along
+        if self.save_project(show_message=False, collect=True):
+            self._set_status(f"Saved as {Path(path).name} (audio copied to {Path(path).stem}_audio)")
+
+    def _fill_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        paths = [p for p in recent_projects(self.settings) if p != self.project_path]
+        if not paths:
+            self.recent_menu.addAction("(none)").setEnabled(False)
+        for p in paths:
+            self.recent_menu.addAction(p.stem, lambda path=p: self.open_project(path))
+
+    def clean_unused_audio(self) -> None:
+        if not self.project_path:
+            return
+        if self._dirty and not self.save_project(show_message=False):
+            return
+        audio_dir = audio_dir_for(self.project_path)
+        files = unused_audio_files(self.timeline, audio_dir)
+        if not files:
+            QtWidgets.QMessageBox.information(self, "Clean up", "No unused audio files.")
+            return
+        size_mb = sum(f.stat().st_size for f in files) / 1e6
+        answer = QtWidgets.QMessageBox.question(
+            self,
+            "Clean up unused audio",
+            f"{len(files)} file(s), {size_mb:.1f} MB in {audio_dir.name} are not used by the project "
+            "(discarded takes, earlier recordings).\n\nDelete them? Undo history and older autosaves "
+            "will no longer be able to bring those takes back.",
+        )
+        if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+            return
+        removed = failed = 0
+        for f in files:
+            try:
+                f.unlink()
+                removed += 1
+            except OSError:
+                failed += 1  # still memory-mapped by an undo step: kept
+        self._set_status(f"Removed {removed} unused file(s)" + (f", {failed} still in use" if failed else ""))
 
     def _confirm_discard(self) -> bool:
         if not self._dirty:
@@ -1228,6 +1563,12 @@ class MainWindow(QtWidgets.QMainWindow):
         return answer == QtWidgets.QMessageBox.StandardButton.Discard
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802
+        if self.plugins.editor_open:
+            # a plug-in window runs a nested loop: close it first, then close for real
+            self._close_after_editor = True
+            self.plugins.close_editor()
+            event.ignore()
+            return
         if self.engine.is_recording:
             self._stop_transport()
         if not self._confirm_discard():

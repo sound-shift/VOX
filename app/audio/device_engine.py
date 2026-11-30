@@ -18,6 +18,7 @@ timestamps, or the stream's reported latency), plus a user offset.
 from __future__ import annotations
 
 import collections
+import os
 import queue
 import threading
 import time
@@ -30,6 +31,10 @@ import numpy as np
 from app.audio.audiofile import StreamingTakeWriter
 from app.audio.engine import countdown_beeps, generate_beep
 from app.dsp.render import BlockRenderer, MixSnapshot
+
+# PortAudio's ASIO host API ships in sounddevice's Windows wheels but is only
+# loaded when this is set before the first ``import sounddevice``.
+os.environ.setdefault("SD_ENABLE_ASIO", "1")
 
 CALLBACK_BLOCK = 512
 RENDER_BLOCK = 2048
@@ -47,6 +52,7 @@ class DeviceChoice:
     output_name: Optional[str] = None
     latency: str = "high"  # "low" | "high"
     latency_offset_ms: float = 0.0  # user fine-tune: positive moves recordings earlier
+    input_channel: int = 1  # 1-based channel of the input device that carries the mic
 
 
 @dataclass
@@ -55,13 +61,15 @@ class RecordingResult:
     path: Path
     frames: int
     overflows: int = 0
+    cycle_len: Optional[int] = None  # cycle recording: samples per pass (file holds consecutive passes)
 
 
 @dataclass
 class _Recording:
-    start_sample: int
+    start_sample: int  # in *linear* (monotonic) samples — equals timeline samples unless looping
     path: Path
     end_sample: Optional[int] = None
+    cycle: Optional[Tuple[int, int]] = None  # loop (timeline samples) for cycle recording
     writer: Optional[StreamingTakeWriter] = None
     written: int = 0
     last_input_end: int = 0
@@ -108,6 +116,7 @@ class AudioEngine:
         self._blocks: collections.deque = collections.deque()
         self._cb_pos: Optional[int] = None
         self._cb_epoch = -1
+        self._in_col = 0
 
         self._recording: Optional[_Recording] = None
         self._overflows = 0
@@ -182,13 +191,25 @@ class AudioEngine:
         self._out_channels = max(1, min(2, int(out_info["max_output_channels"])))
         latency = "low" if self.choice.latency == "low" else "high"
 
+        api_name = sd.query_hostapis()[api_index]["name"] if api_index is not None else ""
+        want_ch = max(1, int(self.choice.input_channel or 1))
         attempts = []
         if need_input and in_dev is not None:
-            attempts.append(("duplex", 1))
-            attempts.append(("duplex", 2))
-        attempts.append(("output", 0))
+            max_in = int(sd.query_devices(in_dev)["max_input_channels"])
+            want_ch = min(want_ch, max(1, max_in))
+            if api_name == "ASIO":
+                # ASIO: open just the wanted channel via a channel selector
+                try:
+                    asio_in = sd.AsioSettings(channel_selectors=[want_ch - 1])
+                    attempts.append(("duplex", 1, (asio_in, None), 0))
+                except Exception:
+                    pass
+            attempts.append(("duplex", want_ch, extra, want_ch - 1))
+            if want_ch == 1:
+                attempts.append(("duplex", 2, extra, 0))
+        attempts.append(("output", 0, extra, 0))
         last_error = None
-        for mode, in_ch in attempts:
+        for mode, in_ch, extra, in_col in attempts:
             try:
                 if mode == "duplex":
                     stream = sd.Stream(
@@ -202,6 +223,7 @@ class AudioEngine:
                         callback=self._callback_duplex,
                     )
                     self._has_input = True
+                    self._in_col = in_col
                 else:
                     stream = sd.OutputStream(
                         samplerate=self.sr,
@@ -281,13 +303,22 @@ class AudioEngine:
         beeps: bool = True,
         punch_out_sec: Optional[float] = None,
         postroll_sec: float = 0.5,
+        cycle: Optional[Tuple[float, float]] = None,
     ) -> None:
+        """Record from *record_start_sec*. With *cycle* = (loop_in, loop_out) the loop repeats
+        and the input is captured continuously; every pass becomes a take (see ``cycle_len``)."""
         self.open(need_input=True)
         if not self._has_input:
             raise EngineError("No microphone available (input device could not be opened)")
         sr = self.sr
         rec_start = int(round(record_start_sec * sr))
+        if cycle is not None:
+            record_start_sec = cycle[0]
+            punch_out_sec = None
+            rec_start = int(round(cycle[0] * sr))
         rec = _Recording(start_sample=rec_start, path=path)
+        if cycle is not None:
+            rec.cycle = (rec_start, int(round(cycle[1] * sr)))
         rec.writer = StreamingTakeWriter(path, sr)
         if punch_out_sec is not None:
             rec.end_sample = int(round(punch_out_sec * sr))
@@ -302,7 +333,7 @@ class AudioEngine:
             stop_after = rec.end_sample + int(postroll_sec * sr)
         self._overflows = 0
         self._recording = rec
-        self._begin(snapshot, rec_start - int(round(preroll_sec * sr)), loop=None, beeps=beep_list, stop_after=stop_after)
+        self._begin(snapshot, rec_start - int(round(preroll_sec * sr)), loop=cycle, beeps=beep_list, stop_after=stop_after)
 
     def _begin(self, snapshot, start_sample, *, loop=None, beeps=None, stop_after=None) -> None:
         with self._lock:
@@ -337,7 +368,11 @@ class AudioEngine:
         if rec.error:
             raise EngineError(f"Recording failed: {rec.error}")
         return RecordingResult(
-            start_sec=rec.start_sample / self.sr, path=rec.path, frames=rec.written, overflows=self._overflows
+            start_sec=rec.start_sample / self.sr,
+            path=rec.path,
+            frames=rec.written,
+            overflows=self._overflows,
+            cycle_len=(rec.cycle[1] - rec.cycle[0]) if rec.cycle else None,
         )
 
     def set_loop(self, loop: Optional[Tuple[float, float]]) -> None:
@@ -364,8 +399,18 @@ class AudioEngine:
         rec = self._recording
         if rec is None:
             return None
+        if rec.cycle is not None:
+            length = max(1, rec.cycle[1] - rec.cycle[0])
+            return rec.cycle[0] / self.sr, (rec.cycle[0] + rec.written % length) / self.sr
         end = max(rec.start_sample, rec.start_sample + rec.written)
         return rec.start_sample / self.sr, end / self.sr
+
+    def cycle_pass(self) -> Optional[int]:
+        """1-based number of the pass being recorded (cycle recording only)."""
+        rec = self._recording
+        if rec is None or rec.cycle is None:
+            return None
+        return 1 + rec.written // max(1, rec.cycle[1] - rec.cycle[0])
 
     def position_sec(self) -> float:
         """Timeline position currently heard (output latency compensated)."""
@@ -401,7 +446,7 @@ class AudioEngine:
     def _render_loop(self) -> None:
         renderer: Optional[BlockRenderer] = None
         epoch = -1
-        loop_state = None
+        linear = 0  # monotonic sample counter of the rendered stream (recording positions)
         while self._alive:
             if not self._playing:
                 renderer = None
@@ -424,6 +469,7 @@ class AudioEngine:
                 if cur_epoch != epoch or renderer is None:
                     renderer = BlockRenderer(snapshot, start)
                     epoch = cur_epoch
+                    linear = start
                 elif pending is not None:
                     renderer.replace_snapshot(pending)
                 if len(self._blocks) >= AHEAD_BLOCKS:
@@ -432,23 +478,36 @@ class AudioEngine:
                     continue
                 pos = renderer.pos
                 n = RENDER_BLOCK
-                if loop is not None and loop[1] - loop[0] >= CALLBACK_BLOCK and self._recording is None:
-                    if pos >= loop[1]:
-                        renderer.seek(loop[0])
-                        pos = loop[0]
-                    # stop the block at the loop end (rounded up to a callback block)
-                    remaining = loop[1] - pos
-                    n = min(n, -(-remaining // CALLBACK_BLOCK) * CALLBACK_BLOCK)
-                block = renderer.render(n)
-                for b_pos, beep in beeps:
-                    a = max(pos, b_pos)
-                    e = min(pos + n, b_pos + len(beep))
-                    if e > a:
-                        block[a - pos : e - pos] += beep[a - b_pos : e - b_pos]
+                rec = self._recording
+                looping = (
+                    loop is not None
+                    and loop[1] - loop[0] >= CALLBACK_BLOCK
+                    and (rec is None or rec.cycle is not None)
+                )
+                wrap_at = None
+                if looping and pos >= loop[1]:
+                    renderer.seek(loop[0])
+                    pos = loop[0]
+                if looping and pos < loop[1] < pos + n:
+                    # wrap exactly at the loop end: [pos, loop_out) then [loop_in, ...)
+                    wrap_at = loop[1] - pos
+                    head = renderer.render(wrap_at)
+                    renderer.seek(loop[0])
+                    block = np.concatenate([head, renderer.render(n - wrap_at)])
+                else:
+                    block = renderer.render(n)
+                if wrap_at is None:
+                    for b_pos, beep in beeps:
+                        a = max(pos, b_pos)
+                        e = min(pos + n, b_pos + len(beep))
+                        if e > a:
+                            block[a - pos : e - pos] += beep[a - b_pos : e - b_pos]
                 if cur_epoch != self._epoch:
                     continue  # transport restarted while rendering
                 for i in range(0, n, CALLBACK_BLOCK):
-                    self._blocks.append((cur_epoch, pos + i, block[i : i + CALLBACK_BLOCK]))
+                    tl = pos + i if wrap_at is None or i < wrap_at else loop[0] + (i - wrap_at)
+                    self._blocks.append((cur_epoch, tl, linear + i, block[i : i + CALLBACK_BLOCK]))
+                linear += n
                 if stop_after is not None and pos + n >= stop_after:
                     with self._lock:
                         if self._stop_after == stop_after and cur_epoch == self._epoch:
@@ -462,7 +521,7 @@ class AudioEngine:
     def _next_output(self, frames: int) -> Tuple[np.ndarray, Optional[int]]:
         epoch = self._epoch
         while self._blocks:
-            b_epoch, b_pos, block = self._blocks.popleft()
+            b_epoch, b_pos, b_lin, block = self._blocks.popleft()
             if b_epoch != epoch:
                 continue
             if len(block) != frames:
@@ -470,12 +529,13 @@ class AudioEngine:
             self._cb_pos = b_pos
             self._cb_epoch = b_epoch
             self._render_wake.set()
-            return block, b_pos
+            return block, b_lin
         if self._playing:
             self._render_wake.set()
         return np.zeros(frames, dtype=np.float32), None
 
     def _write_output(self, outdata: np.ndarray, frames: int) -> Optional[int]:
+        """Fill the output; returns the *linear* sample position of the block (None = silence)."""
         if self._playing:
             block, pos = self._next_output(frames)
         else:
@@ -497,7 +557,7 @@ class AudioEngine:
         if status.output_underflow:
             self._underflows += 1
         pos = self._write_output(outdata, frames)
-        mic = indata[:, 0]
+        mic = indata[:, self._in_col] if indata.shape[1] > self._in_col else indata[:, 0]
         peak = float(np.max(np.abs(mic))) if frames else 0.0
         if peak > self._in_peak:
             self._in_peak = peak

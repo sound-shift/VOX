@@ -25,6 +25,23 @@ BASE_SPP = 256  # samples per peak in the cached level
 
 _PEAK_CACHE: Dict[int, Tuple["weakref.ref", np.ndarray]] = {}
 
+FADER_MIN_DB = -60.0
+FADER_MAX_DB = 6.0
+
+
+def fader_pos_to_db(p: float) -> float:
+    """Fader travel 0..1 -> dB. Amplitude = 2*p^2, so 0 dB sits at ~71% and the top is +6 dB."""
+    p = min(1.0, max(0.0, p))
+    if p <= 0.0:
+        return FADER_MIN_DB
+    return float(max(FADER_MIN_DB, min(FADER_MAX_DB, 20.0 * np.log10(2.0 * p * p))))
+
+
+def fader_db_to_pos(db: float) -> float:
+    if db <= FADER_MIN_DB:
+        return 0.0
+    return float(min(1.0, np.sqrt(10.0 ** (db / 20.0) / 2.0)))
+
 
 def _base_peaks(data: np.ndarray) -> np.ndarray:
     key = id(data)
@@ -99,6 +116,8 @@ class ArrangeCanvas(QtWidgets.QWidget):
     muteToggled = QtCore.Signal(int)
     soloToggled = QtCore.Signal(int)
     takeSelected = QtCore.Signal(int, int)
+    volumeChanged = QtCore.Signal(int, float)  # live while dragging
+    volumeCommitted = QtCore.Signal(int, float, float)  # track, old dB, new dB (undo step)
 
     def __init__(self, timeline: Timeline, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -177,6 +196,10 @@ class ArrangeCanvas(QtWidgets.QWidget):
 
     def _sec_at_x(self, x: float) -> float:
         return max(0.0, (x - TRACK_HEADER_W) / self.pps)
+
+    @staticmethod
+    def _fader_rect(y0: int) -> QtCore.QRect:
+        return QtCore.QRect(80, y0 + 52, TRACK_HEADER_W - 90, 14)
 
     @staticmethod
     def _header_buttons(y0: int) -> Dict[str, QtCore.QRect]:
@@ -360,6 +383,24 @@ class ArrangeCanvas(QtWidgets.QWidget):
             if track.muted or (any_solo and not track.solo):
                 info += " · silent"
             painter.drawText(80, y0 + 44, info)
+            # volume fader
+            fr = self._fader_rect(y0)
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(palette.qcolor(palette.BG_HEADER))
+            painter.drawRoundedRect(fr, 3, 3)
+            pos = fader_db_to_pos(track.volume_db)
+            fill = QtCore.QRect(fr.x(), fr.y(), int(fr.width() * pos), fr.height())
+            painter.setBrush(palette.qcolor(track.color))
+            painter.setOpacity(0.55)
+            painter.drawRoundedRect(fill, 3, 3)
+            painter.setOpacity(1.0)
+            unity_x = fr.x() + int(fr.width() * fader_db_to_pos(0.0))
+            painter.setPen(palette.qcolor(palette.TEXT_DIM))
+            painter.drawLine(unity_x, fr.y() + 1, unity_x, fr.bottom() - 1)
+            painter.setPen(palette.qcolor(palette.TEXT_PRIMARY))
+            painter.setFont(QtGui.QFont("Segoe UI", 7))
+            label = "-inf" if track.volume_db <= FADER_MIN_DB else f"{track.volume_db:+.1f} dB"
+            painter.drawText(fr, QtCore.Qt.AlignmentFlag.AlignCenter, label)
         painter.setPen(palette.qcolor(palette.BORDER))
         painter.drawLine(TRACK_HEADER_W - 1, 0, TRACK_HEADER_W - 1, self.height())
         painter.restore()
@@ -422,6 +463,11 @@ class ArrangeCanvas(QtWidgets.QWidget):
                 return
             idx = self._tracks().index(track)
             local = QtCore.QPoint(int(x - hx), int(y))
+            fr = self._fader_rect(RULER_H + idx * TRACK_H)
+            if fr.adjusted(-2, -3, 2, 3).contains(local) and event.button() == QtCore.Qt.MouseButton.LeftButton:
+                self._fader_drag = (track.id, track.volume_db, fr)
+                self._fader_set(track, local.x(), fr)
+                return
             for key, rect in self._header_buttons(RULER_H + idx * TRACK_H).items():
                 if rect.contains(local):
                     if key == "arm" and not track.is_guide:
@@ -449,7 +495,70 @@ class ArrangeCanvas(QtWidgets.QWidget):
             self.trackSelected.emit(track.id)
             self.update()
 
+    def _fader_set(self, track: Track, local_x: int, fr: QtCore.QRect) -> None:
+        db = round(fader_pos_to_db((local_x - fr.x()) / max(1, fr.width())) * 2.0) / 2.0  # 0.5 dB steps
+        if abs(db) < 0.75:
+            db = 0.0  # snap to unity
+        if db != track.volume_db:
+            track.volume_db = db
+            self.volumeChanged.emit(track.id, db)
+            self.update()
+
+    def _fader_hit(self, x: float, y: float) -> Optional[Tuple[Track, QtCore.QRect, QtCore.QPoint]]:
+        hx = self._header_x()
+        if not (hx <= x < hx + TRACK_HEADER_W):
+            return None
+        track = self._track_at_y(y)
+        if track is None:
+            return None
+        idx = self._tracks().index(track)
+        fr = self._fader_rect(RULER_H + idx * TRACK_H)
+        local = QtCore.QPoint(int(x - hx), int(y))
+        return (track, fr, local) if fr.adjusted(-2, -3, 2, 3).contains(local) else None
+
+    def mouseMoveEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802
+        drag = getattr(self, "_fader_drag", None)
+        if drag is None:
+            return super().mouseMoveEvent(event)
+        track = self.timeline.tracks.get(drag[0])
+        if track is not None:
+            self._fader_set(track, int(event.position().x() - self._header_x()), drag[2])
+
+    def mouseReleaseEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802
+        drag = getattr(self, "_fader_drag", None)
+        self._fader_drag = None
+        if drag is None:
+            return super().mouseReleaseEvent(event)
+        track = self.timeline.tracks.get(drag[0])
+        if track is not None and track.volume_db != drag[1]:
+            self.volumeCommitted.emit(track.id, drag[1], track.volume_db)
+
+    def mouseDoubleClickEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802
+        hit = self._fader_hit(event.position().x(), event.position().y())
+        if hit is None:
+            return super().mouseDoubleClickEvent(event)
+        track = hit[0]
+        old = track.volume_db
+        self._fader_drag = None
+        if old != 0.0:
+            track.volume_db = 0.0
+            self.volumeChanged.emit(track.id, 0.0)
+            self.volumeCommitted.emit(track.id, old, 0.0)
+            self.update()
+
     def wheelEvent(self, event: QtGui.QWheelEvent) -> None:  # noqa: N802
+        hit = self._fader_hit(event.position().x(), event.position().y())
+        if hit is not None:
+            track = hit[0]
+            old = track.volume_db
+            step = 0.5 if event.angleDelta().y() > 0 else -0.5
+            new = max(FADER_MIN_DB, min(FADER_MAX_DB, (old if old > FADER_MIN_DB else -40.0) + step))
+            track.volume_db = new
+            self.volumeChanged.emit(track.id, new)
+            self.volumeCommitted.emit(track.id, old, new)
+            self.update()
+            event.accept()
+            return
         if event.modifiers() & QtCore.Qt.KeyboardModifier.ControlModifier:
             self.set_zoom(1.0 if event.angleDelta().y() > 0 else -1.0)
             event.accept()
@@ -466,6 +575,8 @@ class ArrangeView(QtWidgets.QScrollArea):
     muteToggled = QtCore.Signal(int)
     soloToggled = QtCore.Signal(int)
     takeSelected = QtCore.Signal(int, int)
+    volumeChanged = QtCore.Signal(int, float)  # live while dragging
+    volumeCommitted = QtCore.Signal(int, float, float)  # track, old dB, new dB (undo step)
 
     def __init__(self, timeline: Timeline, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -485,6 +596,8 @@ class ArrangeView(QtWidgets.QScrollArea):
         self.canvas.muteToggled.connect(self.muteToggled.emit)
         self.canvas.soloToggled.connect(self.soloToggled.emit)
         self.canvas.takeSelected.connect(self.takeSelected.emit)
+        self.canvas.volumeChanged.connect(self.volumeChanged.emit)
+        self.canvas.volumeCommitted.connect(self.volumeCommitted.emit)
         # the sticky header column needs a repaint when scrolling horizontally
         self.horizontalScrollBar().valueChanged.connect(lambda _v: self.canvas.update())
 

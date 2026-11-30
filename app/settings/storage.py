@@ -17,7 +17,11 @@ DEFAULT_SETTINGS = {
         "preroll_sec": 3.0,
         "postroll_sec": 0.5,
         "countdown_beeps": True,
+        "input_channel": 1,
     },
+    "plugins": {"extra_dirs": [], "scan_cache": []},
+    "video": {"use_proxy": True, "proxy_height": 540},
+    "projects": {"recent": []},
     "autosave": {"interval_sec": 300, "slots": 5},
     "processing": {
         "reference_file": None,

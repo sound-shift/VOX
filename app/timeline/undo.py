@@ -5,6 +5,7 @@ instead of copying — an undo step costs only the timeline structure.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -48,6 +49,7 @@ def _snapshot_timeline(timeline: Timeline) -> Dict[str, Any]:
                 "solo": track.solo,
                 "volume_db": track.volume_db,
                 "kind": track.kind,
+                "plugins": [dataclasses.replace(slot) for slot in track.plugins],
                 "clips": clips,
             }
         )
@@ -77,6 +79,7 @@ def _restore_timeline(timeline: Timeline, snap: Dict[str, Any]) -> None:
             solo=td.get("solo", False),
             volume_db=td.get("volume_db", 0.0),
             kind=td.get("kind", "audio"),
+            plugins=[dataclasses.replace(slot) for slot in td.get("plugins", [])],
         )
         for cd in td["clips"]:
             clip = Clip(id=cd["id"], track_id=cd["track_id"], start=cd["start"], end=cd["end"])

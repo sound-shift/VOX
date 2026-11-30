@@ -6,7 +6,7 @@ from typing import Optional
 
 from PySide6 import QtCore, QtWidgets
 
-from app.dsp.presets import VoicePreset
+from app.dsp.presets import PRESETS, VoicePreset
 from app.dsp.workflows import WorkflowConfig
 from app.legacy.unify.controls import EqPreview, Knob
 from app.ui import palette
@@ -37,6 +37,12 @@ class ProcessPanel(QtWidgets.QWidget):
     captureNoiseRequested = QtCore.Signal()
     pictureLockReferenceRequested = QtCore.Signal()
     isolateOfflineRequested = QtCore.Signal()
+    presetChosen = QtCore.Signal(str)
+    pluginAddRequested = QtCore.Signal()
+    pluginEditRequested = QtCore.Signal(int)
+    pluginRemoveRequested = QtCore.Signal(int)
+    pluginMoveRequested = QtCore.Signal(int, int)  # index, delta
+    pluginToggled = QtCore.Signal(int, bool)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -60,6 +66,36 @@ class ProcessPanel(QtWidgets.QWidget):
         title = QtWidgets.QLabel("CHANNEL STRIP")
         title.setObjectName("sectionTitle")
         layout.addWidget(title)
+
+        # ---- Magic / Advanced
+        mode_row = QtWidgets.QHBoxLayout()
+        mode_row.setSpacing(0)
+        self.btn_magic = QtWidgets.QPushButton("Magic")
+        self.btn_advanced = QtWidgets.QPushButton("Advanced")
+        self._mode_group = QtWidgets.QButtonGroup(self)
+        for btn in (self.btn_magic, self.btn_advanced):
+            btn.setCheckable(True)
+            self._mode_group.addButton(btn)
+            mode_row.addWidget(btn)
+        self.btn_magic.setToolTip("One knob: preset + how much clean-up. VOX sets the details.")
+        self.btn_advanced.setToolTip("Every stage of the chain on its own knob")
+        layout.addLayout(mode_row)
+
+        self.magic_group = QtWidgets.QGroupBox("Magic")
+        magic_layout = QtWidgets.QVBoxLayout(self.magic_group)
+        self.combo_preset = QtWidgets.QComboBox()
+        for key, preset in PRESETS.items():
+            self.combo_preset.addItem(preset.name, key)
+        magic_layout.addWidget(self.combo_preset)
+        self.knob_magic = Knob("Clean-up", 0.0, 100.0, 1.0, "%", 50.0)
+        self.knob_magic.setFixedWidth(120)
+        self.knob_magic.setToolTip("0% = just EQ and loudness, 100% = strong denoise, de-reverb and isolation")
+        magic_layout.addWidget(self.knob_magic, alignment=QtCore.Qt.AlignmentFlag.AlignHCenter)
+        hint = QtWidgets.QLabel("Switch to Advanced to fine-tune what Magic set.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {palette.TEXT_DIM}; font-size: 10px;")
+        magic_layout.addWidget(hint)
+        layout.addWidget(self.magic_group)
 
         eq_group = QtWidgets.QGroupBox("Match EQ")
         eq_layout = QtWidgets.QVBoxLayout(eq_group)
@@ -131,6 +167,36 @@ class ProcessPanel(QtWidgets.QWidget):
         proc_layout.addWidget(self.chk_gate)
         layout.addWidget(proc_group)
 
+        self._advanced_groups = [eq_group, noise_group, iso_group, proc_group]
+
+        # ---- VST3 inserts
+        plug_group = QtWidgets.QGroupBox("Plug-ins (VST3)")
+        plug_layout = QtWidgets.QVBoxLayout(plug_group)
+        self.list_plugins = QtWidgets.QListWidget()
+        self.list_plugins.setFixedHeight(92)
+        self.list_plugins.setToolTip("Inserts after the channel strip. Checkbox = on/off, double-click = open editor")
+        plug_layout.addWidget(self.list_plugins)
+        prow = QtWidgets.QHBoxLayout()
+        self.btn_plug_add = QtWidgets.QPushButton("+")
+        self.btn_plug_edit = QtWidgets.QPushButton("Edit")
+        self.btn_plug_up = QtWidgets.QPushButton("\u2191")
+        self.btn_plug_down = QtWidgets.QPushButton("\u2193")
+        self.btn_plug_remove = QtWidgets.QPushButton("\u2013")
+        for b, tip in (
+            (self.btn_plug_add, "Add a VST3 plug-in"),
+            (self.btn_plug_edit, "Open the plug-in window"),
+            (self.btn_plug_up, "Move up"),
+            (self.btn_plug_down, "Move down"),
+            (self.btn_plug_remove, "Remove"),
+        ):
+            b.setToolTip(tip)
+            if b is not self.btn_plug_edit:
+                b.setFixedWidth(38)
+                b.setStyleSheet("padding: 2px 0px; font-weight: 700;")
+            prow.addWidget(b)
+        plug_layout.addLayout(prow)
+        layout.addWidget(plug_group)
+
         out_group = QtWidgets.QGroupBox("Monitor")
         out_layout = QtWidgets.QVBoxLayout(out_group)
         self.btn_monitor = QtWidgets.QPushButton("Monitor Processed")
@@ -169,6 +235,122 @@ class ProcessPanel(QtWidgets.QWidget):
         self.chk_gate.toggled.connect(self._emit_processing_changed)
         self.chk_use_profile.toggled.connect(self._emit_processing_changed)
 
+        self.btn_magic.toggled.connect(self._on_mode_toggled)
+        self.knob_magic.valueChanged.connect(self._apply_magic)
+        self.combo_preset.currentIndexChanged.connect(
+            lambda _i: self.presetChosen.emit(self.combo_preset.currentData())
+        )
+        self.btn_plug_add.clicked.connect(self.pluginAddRequested.emit)
+        self.btn_plug_edit.clicked.connect(lambda: self._emit_plugin(self.pluginEditRequested))
+        self.btn_plug_remove.clicked.connect(lambda: self._emit_plugin(self.pluginRemoveRequested))
+        self.btn_plug_up.clicked.connect(lambda: self._emit_move(-1))
+        self.btn_plug_down.clicked.connect(lambda: self._emit_move(1))
+        self.list_plugins.itemDoubleClicked.connect(lambda _it: self._emit_plugin(self.pluginEditRequested))
+        self.list_plugins.itemChanged.connect(self._on_plugin_item_changed)
+        self.btn_advanced.setChecked(True)
+        self._on_mode_toggled(False)
+
+    # ------------------------------------------------------------------ magic / advanced
+    @property
+    def magic_mode(self) -> bool:
+        return self.btn_magic.isChecked()
+
+    def set_magic_mode(self, magic: bool) -> None:
+        (self.btn_magic if magic else self.btn_advanced).setChecked(True)
+        self._on_mode_toggled(magic)
+
+    def _on_mode_toggled(self, magic: bool) -> None:
+        self.magic_group.setVisible(magic)
+        for group in self._advanced_groups:
+            group.setVisible(not magic)
+        if magic:
+            self._apply_magic()
+
+    def _apply_magic(self, *_args) -> None:
+        """Map the single Clean-up amount onto the Advanced knobs (they show what Magic chose)."""
+        if not self.magic_mode:
+            return
+        a = self.knob_magic.value() / 100.0
+        self.knob_match.setValue(60.0 + 40.0 * a)
+        self.knob_denoise.setValue(round(4.0 + 14.0 * a))
+        self.knob_floor.setValue(-40.0)
+        self.knob_sensitivity.setValue(50.0)
+        self.knob_dereverb.setValue(round(60.0 * a))
+        self.knob_isolation.setValue(round(max(0.0, a - 0.6) * 75.0))
+        self.chk_gate.setChecked(False)
+        self._emit_processing_changed()
+
+    _KNOBS = ("match", "isolation", "tilt", "dereverb", "denoise", "floor", "sensitivity", "magic")
+
+    def export_state(self) -> dict:
+        """Knob and switch positions, for the project file."""
+        state = {name: getattr(self, f"knob_{name}").value() for name in self._KNOBS}
+        state.update(
+            gate=self.chk_gate.isChecked(),
+            use_profile=self.chk_use_profile.isChecked(),
+            magic_mode=self.magic_mode,
+        )
+        return state
+
+    def import_state(self, state: dict) -> None:
+        for name in self._KNOBS:
+            if name in state:
+                getattr(self, f"knob_{name}").setValue(float(state[name]))
+        if "gate" in state:
+            self.chk_gate.setChecked(bool(state["gate"]))
+        if "use_profile" in state:
+            self.chk_use_profile.setChecked(bool(state["use_profile"]))
+        magic = bool(state.get("magic_mode", False))
+        (self.btn_magic if magic else self.btn_advanced).setChecked(True)
+        # show the right groups without letting Magic overwrite the restored knobs
+        self.magic_group.setVisible(magic)
+        for group in self._advanced_groups:
+            group.setVisible(not magic)
+        self._emit_processing_changed()
+
+    def set_preset_key(self, key: str) -> None:
+        idx = self.combo_preset.findData(key)
+        if idx >= 0 and idx != self.combo_preset.currentIndex():
+            self.combo_preset.blockSignals(True)
+            self.combo_preset.setCurrentIndex(idx)
+            self.combo_preset.blockSignals(False)
+
+    # ------------------------------------------------------------------ plug-ins
+    def set_plugins(self, rows: list) -> None:
+        """rows: [(label, enabled, error_or_None)]"""
+        current = self.list_plugins.currentRow()
+        self.list_plugins.blockSignals(True)
+        self.list_plugins.clear()
+        for label, enabled, error in rows:
+            item = QtWidgets.QListWidgetItem(label if not error else f"{label}  (unavailable)")
+            item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(QtCore.Qt.CheckState.Checked if enabled else QtCore.Qt.CheckState.Unchecked)
+            if error:
+                item.setToolTip(error)
+                item.setForeground(palette.qcolor(palette.TEXT_DIM))
+            self.list_plugins.addItem(item)
+        if rows:
+            self.list_plugins.setCurrentRow(min(max(0, current), len(rows) - 1))
+        self.list_plugins.blockSignals(False)
+
+    def select_plugin_row(self, row: int) -> None:
+        if 0 <= row < self.list_plugins.count():
+            self.list_plugins.setCurrentRow(row)
+
+    def _emit_plugin(self, signal) -> None:
+        row = self.list_plugins.currentRow()
+        if row >= 0:
+            signal.emit(row)
+
+    def _emit_move(self, delta: int) -> None:
+        row = self.list_plugins.currentRow()
+        if row >= 0:
+            self.pluginMoveRequested.emit(row, delta)
+
+    def _on_plugin_item_changed(self, item: QtWidgets.QListWidgetItem) -> None:
+        row = self.list_plugins.row(item)
+        self.pluginToggled.emit(row, item.checkState() == QtCore.Qt.CheckState.Checked)
+
     def _emit_processing_changed(self) -> None:
         self.processingChanged.emit()
 
@@ -187,6 +369,7 @@ class ProcessPanel(QtWidgets.QWidget):
 
     def apply_preset(self, preset_key: str, preset: VoicePreset) -> None:
         self._state.preset = preset_key
+        self.set_preset_key(preset_key)
         self.update_from_preset(preset)
 
     def update_from_preset(self, preset: VoicePreset) -> None:
