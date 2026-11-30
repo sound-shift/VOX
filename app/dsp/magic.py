@@ -24,10 +24,11 @@ def process_magic(
     ref_path = reference_path
     if ref_path is None and reference:
         # Legacy inline reference — write temp for match EQ
+        import tempfile
+
         from app.audio.engine import write_wav_mono
 
-        tmp = Path(".vox_takes") / "_ref_tmp.wav"
-        tmp.parent.mkdir(exist_ok=True)
+        tmp = Path(tempfile.gettempdir()) / "vox_ref_tmp.wav"
         write_wav_mono(tmp, reference, sr)
         ref_path = tmp
 

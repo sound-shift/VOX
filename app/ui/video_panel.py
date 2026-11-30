@@ -147,6 +147,18 @@ class VideoPanel(QtWidgets.QFrame):
         secs = seconds % 60
         self.lbl_time.setText(f"{mins:02d}:{secs:04.1f}")
 
+    def position_sec(self) -> float:
+        if self._player is None:
+            return 0.0
+        return self._player.position() / 1000.0
+
+    def has_video(self) -> bool:
+        return self._player is not None and self._path is not None
+
+    def set_time_label(self, seconds: float) -> None:
+        seconds = max(0.0, seconds)
+        self.lbl_time.setText(f"{int(seconds // 60):02d}:{seconds % 60:04.1f}")
+
     def play(self) -> None:
         if self._player is not None:
             self._player.play()

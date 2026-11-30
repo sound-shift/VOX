@@ -1,0 +1,559 @@
+"""Live audio engine (PortAudio via sounddevice).
+
+One full-duplex stream plays the timeline mix and captures the microphone at
+the same time. Threads:
+
+* PortAudio callback — copies pre-rendered blocks to the output, measures
+  levels, hands input blocks (tagged with their timeline position) to the writer.
+* render thread — mixes tracks through the processing chain a little ahead.
+* writer thread — streams the take straight to a WAV file on disk.
+
+The UI never blocks on audio: it polls ``position_sec()``, ``take_meters()``
+and ``poll_events()`` from a timer.
+
+Latency compensation: each input block is placed on the timeline at the
+position that was *audible* when it was captured (PortAudio's ADC/DAC
+timestamps, or the stream's reported latency), plus a user offset.
+"""
+from __future__ import annotations
+
+import collections
+import queue
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+import numpy as np
+
+from app.audio.audiofile import StreamingTakeWriter
+from app.audio.engine import countdown_beeps, generate_beep
+from app.dsp.render import BlockRenderer, MixSnapshot
+
+CALLBACK_BLOCK = 512
+RENDER_BLOCK = 2048
+AHEAD_BLOCKS = 12  # callback blocks queued ahead (~128 ms at 48 kHz)
+
+
+class EngineError(RuntimeError):
+    pass
+
+
+@dataclass
+class DeviceChoice:
+    hostapi: str = "auto"  # "auto" or a PortAudio host API name
+    input_name: Optional[str] = None  # None = host API default
+    output_name: Optional[str] = None
+    latency: str = "high"  # "low" | "high"
+    latency_offset_ms: float = 0.0  # user fine-tune: positive moves recordings earlier
+
+
+@dataclass
+class RecordingResult:
+    start_sec: float
+    path: Path
+    frames: int
+    overflows: int = 0
+
+
+@dataclass
+class _Recording:
+    start_sample: int
+    path: Path
+    end_sample: Optional[int] = None
+    writer: Optional[StreamingTakeWriter] = None
+    written: int = 0
+    last_input_end: int = 0
+    queue: "queue.Queue" = field(default_factory=queue.Queue)
+    thread: Optional[threading.Thread] = None
+    done: threading.Event = field(default_factory=threading.Event)
+    error: Optional[str] = None
+
+
+def list_devices() -> dict:
+    """{'hostapis': [names], 'inputs': [(hostapi, name)], 'outputs': [(hostapi, name)]}"""
+    import sounddevice as sd
+
+    apis = [h["name"] for h in sd.query_hostapis()]
+    inputs, outputs = [], []
+    for dev in sd.query_devices():
+        api = apis[dev["hostapi"]]
+        if dev["max_input_channels"] > 0:
+            inputs.append((api, dev["name"]))
+        if dev["max_output_channels"] > 0:
+            outputs.append((api, dev["name"]))
+    return {"hostapis": apis, "inputs": inputs, "outputs": outputs}
+
+
+class AudioEngine:
+    def __init__(self, sample_rate: int = 48000) -> None:
+        self.sr = sample_rate
+        self.choice = DeviceChoice()
+        self._stream = None
+        self._has_input = False
+        self._out_channels = 2
+        self._lock = threading.Lock()
+
+        # transport state (guarded by _lock where it matters)
+        self._epoch = 0
+        self._playing = False
+        self._start_sample = 0
+        self._loop: Optional[Tuple[int, int]] = None
+        self._snapshot: Optional[MixSnapshot] = None
+        self._pending_snapshot: Optional[MixSnapshot] = None
+        self._stop_after: Optional[int] = None  # auto-stop (punch-out + post-roll)
+        self._beeps: List[Tuple[int, np.ndarray]] = []
+
+        self._blocks: collections.deque = collections.deque()
+        self._cb_pos: Optional[int] = None
+        self._cb_epoch = -1
+
+        self._recording: Optional[_Recording] = None
+        self._overflows = 0
+        self._underflows = 0
+
+        self._in_peak = 0.0
+        self._out_peak = 0.0
+        self._events: collections.deque = collections.deque()
+
+        self._render_wake = threading.Event()
+        self._alive = True
+        self._render_thread = threading.Thread(target=self._render_loop, name="vox-render", daemon=True)
+        self._render_thread.start()
+
+    # ------------------------------------------------------------------ devices
+    def configure(self, choice: DeviceChoice) -> None:
+        was_open = self._stream is not None
+        need_input = self._has_input
+        self.close()
+        self.choice = choice
+        if was_open:
+            self.open(need_input=need_input)
+
+    def _resolve_devices(self, sd):
+        apis = sd.query_hostapis()
+        api_names = [h["name"] for h in apis]
+        api_index = None
+        if self.choice.hostapi and self.choice.hostapi != "auto" and self.choice.hostapi in api_names:
+            api_index = api_names.index(self.choice.hostapi)
+        elif self.choice.hostapi == "auto":
+            for name in ("Windows WASAPI", "Core Audio", "ALSA"):
+                if name in api_names:
+                    api_index = api_names.index(name)
+                    break
+        devices = sd.query_devices()
+
+        def pick(name: Optional[str], kind: str) -> Optional[int]:
+            key = "max_input_channels" if kind == "input" else "max_output_channels"
+            if name:
+                for i, dev in enumerate(devices):
+                    if dev["name"] == name and dev[key] > 0 and (api_index is None or dev["hostapi"] == api_index):
+                        return i
+            if api_index is not None:
+                idx = apis[api_index]["default_input_device" if kind == "input" else "default_output_device"]
+                if idx is not None and idx >= 0:
+                    return idx
+            default = sd.default.device[0 if kind == "input" else 1]
+            return default if default is not None and default >= 0 else None
+
+        return api_index, pick(self.choice.input_name, "input"), pick(self.choice.output_name, "output")
+
+    def open(self, need_input: bool = True) -> None:
+        if self._stream is not None and (self._has_input or not need_input):
+            return
+        self.close()
+        try:
+            import sounddevice as sd
+        except Exception as exc:  # pragma: no cover - import guard
+            raise EngineError(f"sounddevice is not installed: {exc}") from exc
+
+        api_index, in_dev, out_dev = self._resolve_devices(sd)
+        if out_dev is None:
+            raise EngineError("No audio output device found")
+        extra = None
+        if api_index is not None and sd.query_hostapis()[api_index]["name"] == "Windows WASAPI":
+            try:
+                ws = sd.WasapiSettings(auto_convert=True)
+                extra = (ws, ws)
+            except TypeError:
+                extra = None
+        out_info = sd.query_devices(out_dev)
+        self._out_channels = max(1, min(2, int(out_info["max_output_channels"])))
+        latency = "low" if self.choice.latency == "low" else "high"
+
+        attempts = []
+        if need_input and in_dev is not None:
+            attempts.append(("duplex", 1))
+            attempts.append(("duplex", 2))
+        attempts.append(("output", 0))
+        last_error = None
+        for mode, in_ch in attempts:
+            try:
+                if mode == "duplex":
+                    stream = sd.Stream(
+                        samplerate=self.sr,
+                        blocksize=CALLBACK_BLOCK,
+                        device=(in_dev, out_dev),
+                        channels=(in_ch, self._out_channels),
+                        dtype="float32",
+                        latency=latency,
+                        extra_settings=extra,
+                        callback=self._callback_duplex,
+                    )
+                    self._has_input = True
+                else:
+                    stream = sd.OutputStream(
+                        samplerate=self.sr,
+                        blocksize=CALLBACK_BLOCK,
+                        device=out_dev,
+                        channels=self._out_channels,
+                        dtype="float32",
+                        latency=latency,
+                        extra_settings=extra[1] if extra else None,
+                        callback=self._callback_output,
+                    )
+                    self._has_input = False
+                stream.start()
+                self._stream = stream
+                break
+            except Exception as exc:
+                last_error = exc
+                self._stream = None
+        if self._stream is None:
+            raise EngineError(f"Could not open audio device: {last_error}")
+        if need_input and not self._has_input:
+            self._events.append(f"no_input:{last_error}" if last_error else "no_input")
+
+    def close(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
+        self._has_input = False
+
+    @property
+    def is_open(self) -> bool:
+        return self._stream is not None
+
+    @property
+    def has_input(self) -> bool:
+        return self._has_input
+
+    def latency_info(self) -> Tuple[float, float]:
+        """(input, output) latency in seconds as reported by the device."""
+        if self._stream is None:
+            return 0.0, 0.0
+        lat = self._stream.latency
+        if isinstance(lat, (tuple, list)):
+            return float(lat[0]), float(lat[1])
+        return 0.0, float(lat)
+
+    def device_description(self) -> str:
+        if self._stream is None:
+            return "audio off"
+        try:
+            import sounddevice as sd
+
+            dev = self._stream.device
+            if isinstance(dev, (tuple, list)):
+                names = [sd.query_devices(d)["name"] for d in dev]
+                return f"in: {names[0]} · out: {names[1]}"
+            return f"out: {sd.query_devices(dev)['name']}"
+        except Exception:
+            return "audio on"
+
+    # ------------------------------------------------------------------ transport
+    def start_playback(self, snapshot: MixSnapshot, start_sec: float, loop: Optional[Tuple[float, float]] = None) -> None:
+        self.open(need_input=False)
+        self._begin(snapshot, int(round(start_sec * self.sr)), loop=loop)
+
+    def start_recording(
+        self,
+        snapshot: MixSnapshot,
+        record_start_sec: float,
+        path: Path,
+        *,
+        preroll_sec: float = 3.0,
+        beeps: bool = True,
+        punch_out_sec: Optional[float] = None,
+        postroll_sec: float = 0.5,
+    ) -> None:
+        self.open(need_input=True)
+        if not self._has_input:
+            raise EngineError("No microphone available (input device could not be opened)")
+        sr = self.sr
+        rec_start = int(round(record_start_sec * sr))
+        rec = _Recording(start_sample=rec_start, path=path)
+        rec.writer = StreamingTakeWriter(path, sr)
+        if punch_out_sec is not None:
+            rec.end_sample = int(round(punch_out_sec * sr))
+        rec.thread = threading.Thread(target=self._writer_loop, args=(rec,), name="vox-writer", daemon=True)
+        rec.thread.start()
+        beep_list: List[Tuple[int, np.ndarray]] = []
+        if beeps and preroll_sec >= 1.0:
+            for t_sec, freq in countdown_beeps(record_start_sec, preroll_sec):
+                beep_list.append((int(round(t_sec * sr)), generate_beep(sr, freq=freq, duration=0.1)))
+        stop_after = None
+        if rec.end_sample is not None:
+            stop_after = rec.end_sample + int(postroll_sec * sr)
+        self._overflows = 0
+        self._recording = rec
+        self._begin(snapshot, rec_start - int(round(preroll_sec * sr)), loop=None, beeps=beep_list, stop_after=stop_after)
+
+    def _begin(self, snapshot, start_sample, *, loop=None, beeps=None, stop_after=None) -> None:
+        with self._lock:
+            self._epoch += 1
+            self._snapshot = snapshot
+            self._pending_snapshot = None
+            self._start_sample = start_sample
+            self._loop = (int(round(loop[0] * self.sr)), int(round(loop[1] * self.sr))) if loop else None
+            self._beeps = beeps or []
+            self._stop_after = stop_after
+            self._blocks.clear()
+            self._cb_pos = None
+            self._playing = True
+        self._render_wake.set()
+
+    def stop(self) -> Optional[RecordingResult]:
+        """Stop the transport; finalize and return the recording if one was running."""
+        with self._lock:
+            self._playing = False
+            self._epoch += 1
+            self._blocks.clear()
+        rec, self._recording = self._recording, None
+        if rec is None:
+            return None
+        if rec.end_sample is None:
+            rec.end_sample = max(rec.start_sample, rec.last_input_end)
+        rec.queue.put(None)
+        if rec.thread is not None:
+            rec.thread.join(timeout=5.0)
+        if rec.writer is not None:
+            rec.writer.close()
+        if rec.error:
+            raise EngineError(f"Recording failed: {rec.error}")
+        return RecordingResult(
+            start_sec=rec.start_sample / self.sr, path=rec.path, frames=rec.written, overflows=self._overflows
+        )
+
+    def set_loop(self, loop: Optional[Tuple[float, float]]) -> None:
+        with self._lock:
+            self._loop = (int(round(loop[0] * self.sr)), int(round(loop[1] * self.sr))) if loop else None
+
+    def update_snapshot(self, snapshot: MixSnapshot) -> None:
+        """Timeline or processing changed: swap the mix (heard within ~0.15 s)."""
+        with self._lock:
+            if self._playing:
+                self._pending_snapshot = snapshot
+            self._snapshot = snapshot
+        self._render_wake.set()
+
+    @property
+    def is_playing(self) -> bool:
+        return self._playing
+
+    @property
+    def is_recording(self) -> bool:
+        return self._recording is not None
+
+    def recording_span(self) -> Optional[Tuple[float, float]]:
+        rec = self._recording
+        if rec is None:
+            return None
+        end = max(rec.start_sample, rec.start_sample + rec.written)
+        return rec.start_sample / self.sr, end / self.sr
+
+    def position_sec(self) -> float:
+        """Timeline position currently heard (output latency compensated)."""
+        pos = self._cb_pos
+        if pos is None or self._cb_epoch != self._epoch:
+            return self._start_sample / self.sr
+        out_lat = self.latency_info()[1]
+        return (pos - out_lat * self.sr) / self.sr
+
+    def take_meters(self) -> Tuple[float, float]:
+        a, b = self._in_peak, self._out_peak
+        self._in_peak = 0.0
+        self._out_peak = 0.0
+        return a, b
+
+    def poll_events(self) -> List[str]:
+        out = []
+        while self._events:
+            out.append(self._events.popleft())
+        return out
+
+    def shutdown(self) -> None:
+        if self._recording is not None:
+            try:
+                self.stop()
+            except Exception:
+                pass
+        self._alive = False
+        self._render_wake.set()
+        self.close()
+
+    # ------------------------------------------------------------------ render thread
+    def _render_loop(self) -> None:
+        renderer: Optional[BlockRenderer] = None
+        epoch = -1
+        loop_state = None
+        while self._alive:
+            if not self._playing:
+                renderer = None
+                self._render_wake.wait(0.05)
+                self._render_wake.clear()
+                continue
+            with self._lock:
+                cur_epoch = self._epoch
+                snapshot = self._snapshot
+                pending = self._pending_snapshot
+                self._pending_snapshot = None
+                loop = self._loop
+                start = self._start_sample
+                stop_after = self._stop_after
+                beeps = self._beeps
+            if snapshot is None:
+                time.sleep(0.01)
+                continue
+            try:
+                if cur_epoch != epoch or renderer is None:
+                    renderer = BlockRenderer(snapshot, start)
+                    epoch = cur_epoch
+                elif pending is not None:
+                    renderer.replace_snapshot(pending)
+                if len(self._blocks) >= AHEAD_BLOCKS:
+                    self._render_wake.wait(0.004)
+                    self._render_wake.clear()
+                    continue
+                pos = renderer.pos
+                n = RENDER_BLOCK
+                if loop is not None and loop[1] - loop[0] >= CALLBACK_BLOCK and self._recording is None:
+                    if pos >= loop[1]:
+                        renderer.seek(loop[0])
+                        pos = loop[0]
+                    # stop the block at the loop end (rounded up to a callback block)
+                    remaining = loop[1] - pos
+                    n = min(n, -(-remaining // CALLBACK_BLOCK) * CALLBACK_BLOCK)
+                block = renderer.render(n)
+                for b_pos, beep in beeps:
+                    a = max(pos, b_pos)
+                    e = min(pos + n, b_pos + len(beep))
+                    if e > a:
+                        block[a - pos : e - pos] += beep[a - b_pos : e - b_pos]
+                if cur_epoch != self._epoch:
+                    continue  # transport restarted while rendering
+                for i in range(0, n, CALLBACK_BLOCK):
+                    self._blocks.append((cur_epoch, pos + i, block[i : i + CALLBACK_BLOCK]))
+                if stop_after is not None and pos + n >= stop_after:
+                    with self._lock:
+                        if self._stop_after == stop_after and cur_epoch == self._epoch:
+                            self._stop_after = None
+                            self._events.append("auto_stop")
+            except Exception as exc:  # never kill the thread silently
+                self._events.append(f"render_error:{exc}")
+                time.sleep(0.05)
+
+    # ------------------------------------------------------------------ callbacks
+    def _next_output(self, frames: int) -> Tuple[np.ndarray, Optional[int]]:
+        epoch = self._epoch
+        while self._blocks:
+            b_epoch, b_pos, block = self._blocks.popleft()
+            if b_epoch != epoch:
+                continue
+            if len(block) != frames:
+                block = np.resize(block, frames)
+            self._cb_pos = b_pos
+            self._cb_epoch = b_epoch
+            self._render_wake.set()
+            return block, b_pos
+        if self._playing:
+            self._render_wake.set()
+        return np.zeros(frames, dtype=np.float32), None
+
+    def _write_output(self, outdata: np.ndarray, frames: int) -> Optional[int]:
+        if self._playing:
+            block, pos = self._next_output(frames)
+        else:
+            block, pos = np.zeros(frames, dtype=np.float32), None
+        outdata[:] = block[:, None]
+        peak = float(np.max(np.abs(block))) if frames else 0.0
+        if peak > self._out_peak:
+            self._out_peak = peak
+        return pos
+
+    def _callback_output(self, outdata, frames, time_info, status) -> None:
+        if status.output_underflow:
+            self._underflows += 1
+        self._write_output(outdata, frames)
+
+    def _callback_duplex(self, indata, outdata, frames, time_info, status) -> None:
+        if status.input_overflow:
+            self._overflows += 1
+        if status.output_underflow:
+            self._underflows += 1
+        pos = self._write_output(outdata, frames)
+        mic = indata[:, 0]
+        peak = float(np.max(np.abs(mic))) if frames else 0.0
+        if peak > self._in_peak:
+            self._in_peak = peak
+        rec = self._recording
+        if rec is None or pos is None:
+            return
+        # timeline position of the first input sample = what was audible when it was captured
+        try:
+            delta = float(time_info.outputBufferDacTime - time_info.inputBufferAdcTime)
+        except Exception:
+            delta = 0.0
+        if not (0.0 < delta < 2.0):
+            lin, lout = self.latency_info()
+            delta = lin + lout
+        delta += self.choice.latency_offset_ms / 1000.0
+        in_pos = pos - int(round(delta * self.sr))
+        rec.last_input_end = in_pos + frames
+        rec.queue.put((in_pos, mic.copy()))
+
+    # ------------------------------------------------------------------ writer thread
+    def _writer_loop(self, rec: _Recording) -> None:
+        try:
+            while True:
+                item = rec.queue.get()
+                if item is None:
+                    # drain what is already queued, then finish
+                    while True:
+                        try:
+                            nxt = rec.queue.get_nowait()
+                        except queue.Empty:
+                            break
+                        if nxt is not None:
+                            self._write_chunk(rec, *nxt)
+                    break
+                self._write_chunk(rec, *item)
+        except Exception as exc:
+            rec.error = str(exc)
+        finally:
+            rec.done.set()
+
+    def _write_chunk(self, rec: _Recording, in_pos: int, data: np.ndarray) -> None:
+        start = rec.start_sample
+        end = rec.end_sample
+        a = max(in_pos, start + rec.written)
+        b = in_pos + len(data)
+        if end is not None:
+            b = min(b, end)
+        if b <= a:
+            return
+        expected = start + rec.written
+        if a > expected:  # dropped input: keep sync with silence
+            gap = np.zeros(a - expected, dtype=np.float32)
+            rec.writer.write(gap)
+            rec.written += len(gap)
+        rec.writer.write(data[a - in_pos : b - in_pos])
+        rec.written += b - a
+
+
+__all__ = ["AudioEngine", "DeviceChoice", "RecordingResult", "EngineError", "list_devices"]

@@ -14,15 +14,19 @@ PAGES = [
     (
         "Timeline & transport",
         "• Click the timeline to move the playhead\n"
-        "• R = arm track, * = record, Space = play\n"
-        "• B = blade (split), M = marker\n"
+        "• R = arm track (the IN meter shows your mic level)\n"
+        "• * = record from the playhead, press again (or Space) to stop\n"
+        "• Count-in beeps play in your headphones only, never in the take\n"
+        "• M / S on a track = mute / solo · B = blade · Ctrl+wheel = zoom\n"
         "• [ and ] = loop in/out, \\ = toggle loop",
     ),
     (
         "Channel Strip (right panel)",
+        "• Monitor Processed — hear the track through the chain live;\n"
+        "  every knob acts immediately, export sounds exactly the same\n"
         "• Capture @ Playhead — noise print for denoise\n"
         "• Match EQ — set reference or use Picture Lock (ADR)\n"
-        "• Isolate — HPSS or ML (Demucs) if installed\n"
+        "• Isolate take → new take — offline HPSS or Demucs (ML)\n"
         "• Ctrl+Z / Ctrl+Shift+Z — undo / redo",
     ),
     (
@@ -30,8 +34,8 @@ PAGES = [
         "1. Import Video (Picture Lock panel)\n"
         "2. Click video to scrub playhead\n"
         "3. Capture noise at a pause\n"
-        "4. Arm Dialog → record while watching picture\n"
-        "5. Punch-in overwrites loop region only\n"
+        "4. Arm Dialog → record while the picture and guide audio play\n"
+        "5. P = punch-in: pre-roll, records the loop region, stops by itself\n"
         "6. Click take lanes (A/B/C) to comp",
     ),
 ]

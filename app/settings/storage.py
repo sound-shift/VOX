@@ -7,7 +7,17 @@ from pathlib import Path
 from typing import Dict, MutableMapping
 
 DEFAULT_SETTINGS = {
-    "audio": {"mp3_bitrate": 192},
+    "audio": {
+        "mp3_bitrate": 192,
+        "hostapi": "auto",
+        "input_device": None,
+        "output_device": None,
+        "latency": "high",
+        "latency_offset_ms": 0.0,
+        "preroll_sec": 3.0,
+        "postroll_sec": 0.5,
+        "countdown_beeps": True,
+    },
     "autosave": {"interval_sec": 300, "slots": 5},
     "processing": {
         "reference_file": None,
@@ -91,7 +101,11 @@ class SettingsStorage:
     def load(self) -> None:
         if self._settings_file.exists():
             payload = json.loads(self._settings_file.read_text())
-            self.data.update(payload)
+            for section, values in payload.items():
+                if isinstance(values, dict) and isinstance(self.data.get(section), dict):
+                    self.data[section].update(values)  # keep defaults for keys added later
+                else:
+                    self.data[section] = values
         if self._hotkeys_file.exists():
             payload = json.loads(self._hotkeys_file.read_text())
             if isinstance(payload, dict):

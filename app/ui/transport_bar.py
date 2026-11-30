@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from app.ui import palette
+from app.ui.level_meter import LevelMeter
 
 
 class TransportBar(QtWidgets.QFrame):
@@ -44,16 +45,16 @@ class TransportBar(QtWidgets.QFrame):
 
         center = QtWidgets.QHBoxLayout()
         center.setSpacing(8)
-        self.btn_stop = self._make_btn("■", "Stop", palette.BG_RAISED)
-        self.btn_play = self._make_btn("▶", "Play / Pause", palette.ACCENT_PLAY, dark_text=True)
-        self.btn_record = self._make_btn("●", "Record", palette.ACCENT_RECORD)
+        self.btn_stop = self._make_btn("■", "Stop (press again: go to start)", palette.BG_RAISED)
+        self.btn_play = self._make_btn("▶", "Play / Pause (Space)", palette.ACCENT_PLAY, dark_text=True)
+        self.btn_record = self._make_btn("●", "Record from playhead — press again to stop", palette.ACCENT_RECORD, checkable=True)
         self.btn_arm = self._make_btn("R", "Arm track", palette.BG_RAISED, checkable=True)
         self.btn_blade = self._make_btn("⌇", "Blade", palette.BG_RAISED)
         self.btn_marker = self._make_btn("M", "Marker", palette.BG_RAISED)
         self.btn_loop_in = self._make_btn("[", "Loop in @ playhead", palette.BG_RAISED)
         self.btn_loop_out = self._make_btn("]", "Loop out @ playhead", palette.BG_RAISED)
         self.btn_loop = self._make_btn("↻", "Toggle loop", palette.BG_RAISED, checkable=True)
-        self.btn_punch = self._make_btn("P", "Punch-in record (loop region)", palette.BG_RAISED)
+        self.btn_punch = self._make_btn("P", "Punch-in: record the loop region with pre-roll, stops by itself", palette.BG_RAISED)
         for btn in (
             self.btn_stop,
             self.btn_play,
@@ -71,6 +72,11 @@ class TransportBar(QtWidgets.QFrame):
         layout.addStretch(1)
 
         right = QtWidgets.QVBoxLayout()
+        right.setSpacing(2)
+        self.meter_in = LevelMeter("IN", self)
+        self.meter_out = LevelMeter("OUT", self)
+        right.addWidget(self.meter_in)
+        right.addWidget(self.meter_out)
         right.addWidget(self._status)
         layout.addLayout(right)
 
@@ -102,15 +108,24 @@ class TransportBar(QtWidgets.QFrame):
                 font-weight: 700;
             }}
             QPushButton:hover {{ opacity: 0.9; }}
-            QPushButton:checked {{ background: {palette.ACCENT_ARM}; color: #111; }}
+            QPushButton:checked {{ background: {palette.ACCENT_RECORD if color == palette.ACCENT_RECORD else palette.ACCENT_ARM}; color: {"#fff" if color == palette.ACCENT_RECORD else "#111"}; border: {"3px solid #fff" if color == palette.ACCENT_RECORD else "none"}; }}
             """
         )
         return btn
 
     def set_time(self, seconds: float) -> None:
+        seconds = max(0.0, seconds)
         mins = int(seconds // 60)
         secs = seconds % 60
         self._time_label.setText(f"{mins:02d}:{secs:04.1f}")
+
+    def set_recording(self, recording: bool) -> None:
+        self.btn_record.blockSignals(True)
+        self.btn_record.setChecked(recording)
+        self.btn_record.blockSignals(False)
+
+    def set_playing(self, playing: bool) -> None:
+        self.btn_play.setText("❚❚" if playing else "▶")
 
     def set_status(self, text: str) -> None:
         self._status.setText(text)

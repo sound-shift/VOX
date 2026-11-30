@@ -137,25 +137,21 @@ def avg_mag_spectrum(x: np.ndarray, sr: int, n_fft: int = 4096, hop: Optional[in
     return avg
 
 def smooth_log_freq_curve(curve: np.ndarray, sr: int, n_fft: int, bins_per_oct: int = 12) -> np.ndarray:
+    """Average the curve (in dB) over ~1/bins_per_oct-octave windows (vectorized)."""
     freqs = np.linspace(0, sr/2, len(curve))
     curve_db = 20*np.log10(np.maximum(curve, EPS))
     fmin, fmax = 50.0, 12000.0
-    centers = []
-    f = fmin
-    while f <= fmax:
-        centers.append(f)
-        f *= 2 ** (1.0/bins_per_oct)
-    centers = np.array(centers)
-    out_db = np.empty_like(curve_db)
-    for i, fr in enumerate(freqs):
-        idx = np.argmin(np.abs(centers - fr))
-        if idx == 0:
-            bw = (centers[1] - centers[0]) * 0.5
-        else:
-            bw = (centers[min(idx+1, len(centers)-1)] - centers[idx-1]) * 0.25
-        lo, hi = fr - bw, fr + bw
-        mask = (freqs >= lo) & (freqs <= hi)
-        out_db[i] = np.mean(curve_db[mask]) if np.any(mask) else curve_db[i]
+    n_centers = int(np.floor(np.log2(fmax / fmin) * bins_per_oct)) + 1
+    centers = fmin * 2 ** (np.arange(n_centers) / bins_per_oct)
+    idx = np.abs(centers[None, :] - freqs[:, None]).argmin(axis=1)
+    lo_c = centers[np.maximum(idx - 1, 0)]
+    hi_c = centers[np.minimum(idx + 1, len(centers) - 1)]
+    bw = np.where(idx == 0, (centers[1] - centers[0]) * 0.5, (hi_c - lo_c) * 0.25)
+    lo = np.searchsorted(freqs, freqs - bw, side="left")
+    hi = np.searchsorted(freqs, freqs + bw, side="right")
+    csum = np.concatenate(([0.0], np.cumsum(curve_db)))
+    count = hi - lo
+    out_db = np.where(count > 0, (csum[hi] - csum[lo]) / np.maximum(count, 1), curve_db)
     return 10 ** (out_db / 20.0)
 
 def compute_match_filter(ref_avg: np.ndarray, cur_avg: np.ndarray, sr: int, n_fft: int,

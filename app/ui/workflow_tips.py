@@ -6,8 +6,8 @@ from PySide6 import QtWidgets
 from app.ui import palette
 
 TIPS = {
-    "podcast": "① Select track  ② Arm (R)  ③ Record (*)  ④ Monitor processed  ⑤ Export  ·  Ctrl+Z undo",
-    "audiobook": "① Arm  ② Record  ③ Blade (B)  ④ Click take lanes A/B/C  ⑤ L = cycle takes",
+    "podcast": "① Select track  ② Arm (R) — check the IN meter  ③ Record (*) / stop (*)  ④ Monitor processed  ⑤ Export  ·  Ctrl+Z undo",
+    "audiobook": "① Arm  ② Record (* to start/stop)  ③ Fix a flub: [ ] around it, P = punch-in  ④ Click take lanes A/B/C  ⑤ L = cycle takes",
     "adr": "① Import Video  ② Click video to scrub  ③ [ ] loop  ④ P punch-in  ⑤ Capture noise  ⑥ Record",
 }
 

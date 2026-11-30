@@ -1,13 +1,14 @@
-"""Audio export helpers derived from Unify's exporter."""
+"""Audio export: loudness-normalized WAV (24-bit) / FLAC / MP3."""
 from __future__ import annotations
 
-import struct
 import subprocess
 import tempfile
-import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional, Sequence
+
+import numpy as np
+import soundfile as sf
 
 from app.dsp import loudness
 from third_party.ffmpeg.finder import find_ffmpeg
@@ -29,70 +30,45 @@ class AudioExporter:
         self.ffmpeg_dir = ffmpeg_dir
         self.ffmpeg_path = find_ffmpeg(ffmpeg_dir)
 
-    def export(self, signal: List[float], sr: int, target: Path, fmt: str, mp3_bitrate: int = 192) -> ExportResult:
-        target = target.resolve()
-        normalized, report = loudness.normalize(signal, sr)
+    def export(
+        self,
+        signal: Sequence[float] | np.ndarray,
+        sr: int,
+        target: Path,
+        fmt: str,
+        mp3_bitrate: int = 192,
+        target_lufs: float = loudness.TARGET_LUFS,
+    ) -> ExportResult:
+        target = Path(target).resolve()
         fmt = fmt.lower()
-        if fmt == "wav":
-            self._export_wav(normalized, sr, target)
-        elif fmt == "flac":
-            self._export_flac(normalized, sr, target)
-        elif fmt == "mp3":
-            self._export_mp3(normalized, sr, target, mp3_bitrate)
-        else:
+        if fmt not in {"wav", "flac", "mp3"}:
             raise ExportError(f"Unsupported format: {fmt}")
+        if fmt == "mp3":
+            self._check_mp3(mp3_bitrate)
+        normalized, report = loudness.normalize(signal, sr, target_lufs)
+        if fmt == "wav":
+            sf.write(target.as_posix(), normalized, sr, subtype="PCM_24", format="WAV")
+        elif fmt == "flac":
+            sf.write(target.as_posix(), normalized, sr, subtype="PCM_24", format="FLAC")
+        else:
+            self._export_mp3(normalized, sr, target, mp3_bitrate)
         return ExportResult(path=target, format=fmt, report=report)
 
-    def _export_wav(self, signal: List[float], sr: int, target: Path) -> None:
-        with wave.open(target.as_posix(), "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(sr)
-            frames = b"".join(struct.pack("<h", max(-32767, min(32767, int(sample * 32767)))) for sample in signal)
-            wf.writeframes(frames)
-
-    def _export_flac(self, signal: List[float], sr: int, target: Path) -> None:
-        ffmpeg = self.ffmpeg_path
-        if ffmpeg is None:
-            raise ExportError(
-                "FFmpeg binary not found. Place ffmpeg(.exe) in third_party/ffmpeg or add it to PATH."
-            )
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            self._export_wav(signal, sr, Path(tmp.name))
-            tmp.flush()
-            cmd = [ffmpeg.as_posix(), "-y", "-i", tmp.name, "-c:a", "flac", target.as_posix()]
-            try:
-                subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            except subprocess.CalledProcessError as exc:
-                raise ExportError(exc.stderr.decode("utf-8", errors="ignore")) from exc
-
-    def _export_mp3(self, signal: List[float], sr: int, target: Path, bitrate: int) -> None:
-        ffmpeg = self.ffmpeg_path
-        if ffmpeg is None:
-            raise ExportError(
-                "FFmpeg binary not found. Place ffmpeg(.exe) in third_party/ffmpeg or add it to PATH."
-            )
-        bitrate = int(bitrate)
-        if bitrate not in {128, 160, 192, 256, 320}:
+    def _check_mp3(self, bitrate: int) -> None:
+        if self.ffmpeg_path is None:
+            raise ExportError("FFmpeg binary not found. Place ffmpeg(.exe) in third_party/ffmpeg or add it to PATH.")
+        if int(bitrate) not in {128, 160, 192, 256, 320}:
             raise ExportError("MP3 bitrate must be one of 128/160/192/256/320 kbps")
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            self._export_wav(signal, sr, Path(tmp.name))
-            tmp.flush()
-            cmd = [
-                ffmpeg.as_posix(),
-                "-y",
-                "-i",
-                tmp.name,
-                "-c:a",
-                "libmp3lame",
-                "-b:a",
-                f"{bitrate}k",
-                target.as_posix(),
-            ]
+
+    def _export_mp3(self, signal: np.ndarray, sr: int, target: Path, bitrate: int) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir) / "export.wav"
+            sf.write(tmp.as_posix(), signal, sr, subtype="FLOAT")
+            cmd = [self.ffmpeg_path.as_posix(), "-y", "-i", tmp.as_posix(), "-c:a", "libmp3lame", "-b:a", f"{int(bitrate)}k", target.as_posix()]
             try:
                 subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             except subprocess.CalledProcessError as exc:
-                raise ExportError(exc.stderr.decode("utf-8", errors="ignore")) from exc
+                raise ExportError(exc.stderr.decode("utf-8", errors="ignore")[-800:]) from exc
 
 
 __all__ = ["AudioExporter", "ExportResult", "ExportError"]

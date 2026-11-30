@@ -1,38 +1,42 @@
-"""Snapshot-based undo/redo for the timeline."""
+"""Snapshot-based undo/redo for the timeline.
+
+Audio arrays are immutable by convention, so snapshots keep references to them
+instead of copying — an undo step costs only the timeline structure.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
-from app.timeline.model import Timeline
+from app.timeline.model import Clip, Marker, Take, Timeline, Track
 
 
 def _snapshot_timeline(timeline: Timeline) -> Dict[str, Any]:
     tracks: List[Dict[str, Any]] = []
     for track in timeline.tracks.values():
-        clips: List[Dict[str, Any]] = []
-        for clip in track.clips:
-            takes = [
-                {
-                    "id": take.id,
-                    "clip_id": take.clip_id,
-                    "index": take.index,
-                    "data": list(take.data),
-                    "start": take.start,
-                    "end": take.end,
-                    "active": take.active,
-                }
-                for take in clip.takes
-            ]
-            clips.append(
-                {
-                    "id": clip.id,
-                    "track_id": clip.track_id,
-                    "start": clip.start,
-                    "end": clip.end,
-                    "takes": takes,
-                }
-            )
+        clips = [
+            {
+                "id": clip.id,
+                "track_id": clip.track_id,
+                "start": clip.start,
+                "end": clip.end,
+                "takes": [
+                    {
+                        "id": t.id,
+                        "clip_id": t.clip_id,
+                        "index": t.index,
+                        "data": t.data,
+                        "start": t.start,
+                        "end": t.end,
+                        "active": t.active,
+                        "source": t.source,
+                        "lufs": t.lufs,
+                    }
+                    for t in clip.takes
+                ],
+            }
+            for clip in track.clips
+        ]
         tracks.append(
             {
                 "id": track.id,
@@ -40,17 +44,17 @@ def _snapshot_timeline(timeline: Timeline) -> Dict[str, Any]:
                 "color": track.color,
                 "armed": track.armed,
                 "monitor_processed": track.monitor_processed,
+                "muted": track.muted,
+                "solo": track.solo,
+                "volume_db": track.volume_db,
+                "kind": track.kind,
                 "clips": clips,
             }
         )
-    markers = [
-        {"id": m.id, "position": m.position, "name": m.name}
-        for m in timeline.markers.values()
-    ]
     return {
         "sample_rate": timeline.sample_rate,
         "tracks": tracks,
-        "markers": markers,
+        "markers": [{"id": m.id, "position": m.position, "name": m.name} for m in timeline.markers.values()],
         "next_track_id": timeline._next_track_id,
         "next_clip_id": timeline._next_clip_id,
         "next_take_id": timeline._next_take_id,
@@ -59,8 +63,6 @@ def _snapshot_timeline(timeline: Timeline) -> Dict[str, Any]:
 
 
 def _restore_timeline(timeline: Timeline, snap: Dict[str, Any]) -> None:
-    from app.timeline.model import Clip, Marker, Take, Track
-
     timeline.sample_rate = int(snap["sample_rate"])
     timeline.tracks.clear()
     timeline.markers.clear()
@@ -71,21 +73,15 @@ def _restore_timeline(timeline: Timeline, snap: Dict[str, Any]) -> None:
             color=td["color"],
             armed=td["armed"],
             monitor_processed=td["monitor_processed"],
+            muted=td.get("muted", False),
+            solo=td.get("solo", False),
+            volume_db=td.get("volume_db", 0.0),
+            kind=td.get("kind", "audio"),
         )
         for cd in td["clips"]:
             clip = Clip(id=cd["id"], track_id=cd["track_id"], start=cd["start"], end=cd["end"])
             for tk in cd["takes"]:
-                clip.takes.append(
-                    Take(
-                        id=tk["id"],
-                        clip_id=tk["clip_id"],
-                        index=tk["index"],
-                        data=list(tk["data"]),
-                        start=tk["start"],
-                        end=tk["end"],
-                        active=tk["active"],
-                    )
-                )
+                clip.takes.append(Take(**tk))
             track.clips.append(clip)
         timeline.tracks[track.id] = track
     for md in snap["markers"]:
@@ -98,7 +94,7 @@ def _restore_timeline(timeline: Timeline, snap: Dict[str, Any]) -> None:
 
 @dataclass
 class UndoStack:
-    max_depth: int = 40
+    max_depth: int = 100
     _undo: List[Dict[str, Any]] = field(default_factory=list)
     _redo: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -119,16 +115,14 @@ class UndoStack:
         if len(self._undo) <= 1:
             return False
         self._redo.append(_snapshot_timeline(timeline))
-        self._undo.pop()
-        _restore_timeline(timeline, self._undo[-1])
+        _restore_timeline(timeline, self._undo.pop())
         return True
 
     def redo(self, timeline: Timeline) -> bool:
         if not self._redo:
             return False
         self._undo.append(_snapshot_timeline(timeline))
-        snap = self._redo.pop()
-        _restore_timeline(timeline, snap)
+        _restore_timeline(timeline, self._redo.pop())
         return True
 
     def reset(self, timeline: Timeline) -> None:
