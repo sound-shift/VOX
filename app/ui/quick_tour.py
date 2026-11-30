@@ -34,13 +34,15 @@ PAGES = [
         "• Ctrl+Z / Ctrl+Shift+Z — undo / redo",
     ),
     (
-        "ADR workflow",
-        "1. Import Video (Picture Lock panel)\n"
-        "2. Click video to scrub playhead\n"
-        "3. Capture noise at a pause\n"
-        "4. Arm Dialog → record while the picture and guide audio play\n"
-        "5. P = punch-in: pre-roll, records the loop region, stops by itself\n"
-        "6. Click take lanes (A/B/C) to comp",
+        "Dubbing & ADR",
+        "1. Import video — VOX builds a proxy and reads the lips\n"
+        "   (pink lane = mouth opening, white ticks = lips closing)\n"
+        "2. Set the line with [ and ], arm Dialog, press * for cycle takes;\n"
+        "   a streamer sweeps across the picture before each line\n"
+        "3. Sync tab → Align clip: same language = word by word,\n"
+        "   other language = phrases fitted to the lips\n"
+        "4. Check sync: every phrase graded in frames (green ≤ 1)\n"
+        "5. Alt+← / Alt+→ nudge a clip by one frame",
     ),
 ]
 

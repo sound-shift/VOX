@@ -11,6 +11,39 @@ from PySide6 import QtWidgets, QtGui, QtCore
 import math
 
 
+class ArcDial(QtWidgets.QDial):
+    """QDial drawn as a thin ring with a gradient value arc (VOX look)."""
+
+    def paintEvent(self, e: QtGui.QPaintEvent):
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        side = min(self.width(), self.height()) - 8
+        r = QtCore.QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
+        span = self.maximum() - self.minimum()
+        frac = (self.value() - self.minimum()) / span if span else 0.0
+        start, sweep = 225.0, -270.0  # Qt angles: degrees, counter-clockwise from 3 o'clock
+        pen = QtGui.QPen(QtGui.QColor("#262d3a"), 5, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap)
+        p.setPen(pen)
+        p.drawArc(r, int(start * 16), int(sweep * 16))
+        grad = QtGui.QConicalGradient(r.center(), start)
+        grad.setColorAt(0.0, QtGui.QColor("#ff8a4c"))
+        grad.setColorAt(0.75, QtGui.QColor("#e0482a"))
+        pen = QtGui.QPen(QtGui.QBrush(grad), 5, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap)
+        p.setPen(pen)
+        if frac > 0.001:
+            p.drawArc(r, int(start * 16), int(sweep * frac * 16))
+        inner = r.adjusted(10, 10, -10, -10)
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor("#1f2530" if not self.underMouse() else "#262d3a"))
+        p.drawEllipse(inner)
+        ang = math.radians(start + sweep * frac)
+        cx, cy = inner.center().x(), inner.center().y()
+        rad = inner.width() / 2 - 6
+        p.setBrush(QtGui.QColor("#eef1f6"))
+        p.drawEllipse(QtCore.QPointF(cx + rad * math.cos(ang), cy - rad * math.sin(ang)), 3, 3)
+        p.end()
+
+
 class Knob(QtWidgets.QWidget):
     valueChanged = QtCore.Signal(float)
     hovered = QtCore.Signal(str)
@@ -25,20 +58,20 @@ class Knob(QtWidgets.QWidget):
         self._steps = max(1, int(round((self._vmax - self._vmin) / self._step)))
         self._hint_text = ""
 
-        self.dial = QtWidgets.QDial(self)
-        self.dial.setNotchesVisible(True)
+        self.dial = ArcDial(self)
+        self.dial.setNotchesVisible(False)
         self.dial.setWrapping(False)
         self.dial.setRange(0, self._steps)
-        self.dial.setFixedSize(84, 84)
+        self.dial.setFixedSize(64, 64)
+        self.dial.setAttribute(QtCore.Qt.WA_Hover, True)
+        self.dial.setCursor(QtCore.Qt.PointingHandCursor)
 
         self.lab_title = QtWidgets.QLabel(title, self)
         self.lab_title.setAlignment(QtCore.Qt.AlignCenter)
         self.lab_value = QtWidgets.QLabel("", self)
         self.lab_value.setAlignment(QtCore.Qt.AlignCenter)
-        f = self.lab_title.font()
-        f.setPointSize(max(8, f.pointSize()-1))
-        self.lab_title.setFont(f)
-        self.lab_value.setFont(f)
+        self.lab_title.setStyleSheet("color: #9aa3b2; font-size: 10px; font-weight: 700;")
+        self.lab_value.setStyleSheet("color: #eef1f6; font-family: Consolas, monospace; font-size: 10px;")
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(4, 2, 4, 2)
@@ -112,8 +145,8 @@ class EqPreview(QtWidgets.QWidget):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         r = self.rect().adjusted(10, 8, -10, -8)
-        p.fillRect(self.rect(), QtGui.QColor("#14171b"))
-        p.setPen(QtGui.QPen(QtGui.QColor("#2a2e33"), 1)); p.drawRect(r)
+        p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor("#0b0d12"))
+        p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
 
         def x_of_f(f):
             import math
@@ -122,7 +155,7 @@ class EqPreview(QtWidgets.QWidget):
             return r.left() + t * r.width()
 
         y_mid = r.center().y()
-        p.setPen(QtGui.QPen(QtGui.QColor("#2f3338"), 1, QtCore.Qt.DashLine))
+        p.setPen(QtGui.QPen(QtGui.QColor("#262d3a"), 1, QtCore.Qt.DashLine))
         p.drawLine(r.left(), y_mid, r.right(), y_mid)
 
         tilt = self._tilt_db_oct
@@ -133,13 +166,13 @@ class EqPreview(QtWidgets.QWidget):
         y_high = y_mid - (total_db / 2.0) * db_to_px
 
         fc_x = x_of_f(self._bass_fc)
-        p.fillRect(QtCore.QRectF(r.left(), r.top(), fc_x - r.left(), r.height()), QtGui.QColor(76, 175, 80, 28))
-        p.setPen(QtGui.QPen(QtGui.QColor("#4caf50"), 2)); p.drawLine(fc_x, r.bottom() - 10, fc_x, r.bottom())
-        p.setPen(QtGui.QPen(QtGui.QColor("#8bd28e"), 2)); p.drawText(fc_x + 4, r.bottom() - 2, f"+{self._bass_max:.1f} dB")
+        p.fillRect(QtCore.QRectF(r.left(), r.top(), fc_x - r.left(), r.height()), QtGui.QColor(45, 212, 191, 26))
+        p.setPen(QtGui.QPen(QtGui.QColor("#2dd4bf"), 2)); p.drawLine(fc_x, r.bottom() - 10, fc_x, r.bottom())
+        p.setPen(QtGui.QPen(QtGui.QColor("#2dd4bf"), 2)); p.drawText(fc_x + 4, r.bottom() - 2, f"+{self._bass_max:.1f} dB")
 
-        p.setPen(QtGui.QPen(QtGui.QColor("#66bb6a"), 2)); p.drawLine(r.left(), y_low, r.right(), y_high)
+        p.setPen(QtGui.QPen(QtGui.QColor("#ff8a4c"), 2.5)); p.drawLine(QtCore.QPointF(r.left(), y_low), QtCore.QPointF(r.right(), y_high))
 
-        p.setPen(QtGui.QPen(QtGui.QColor("#9aa0a6")))
+        p.setPen(QtGui.QPen(QtGui.QColor("#9aa3b2")))
         p.drawText(r.adjusted(6, 6, -6, -6), QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft, f"Match weight: {int(round(self._weight * 100))}%")
         p.drawText(r.left(), r.bottom() + 14, "20 Hz"); p.drawText(r.right() - 40, r.bottom() + 14, "20 kHz")
         p.end()

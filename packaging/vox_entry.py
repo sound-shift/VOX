@@ -117,7 +117,23 @@ def selftest(out_path: str) -> int:
 
         return "QtMultimedia ok"
 
+    def lips():
+        import numpy as np
+
+        from app.lipsync import mouth
+
+        if not mouth.available():
+            raise RuntimeError("mediapipe or the face model missing")
+        mp, BaseOptions, vision = mouth._import_mediapipe()
+        opts = vision.FaceLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(mouth.MODEL_PATH)), running_mode=vision.RunningMode.VIDEO
+        )
+        with vision.FaceLandmarker.create_from_options(opts) as lm:
+            res = lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.zeros((120, 160, 3), np.uint8)), 0)
+        return f"face landmarker ok ({len(res.face_landmarks)} faces on a blank frame)"
+
     for name, fn in (
+        ("lip reading", lips),
         ("ffmpeg", ffmpeg), ("audio host APIs", audio_apis), ("soundfile", soundfile_io),
         ("VST3 host", plugins), ("DSP", dsp), ("video", video), ("main window", gui),
     ):

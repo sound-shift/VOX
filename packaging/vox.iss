@@ -2,7 +2,7 @@
 ; Per-user install (no administrator rights needed), Start menu + optional desktop icon, clean uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.4.0"
 #endif
 
 [Setup]

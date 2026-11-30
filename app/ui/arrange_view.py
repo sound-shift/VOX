@@ -1,4 +1,4 @@
-"""Arrange view — track lanes, waveforms, ruler, playhead.
+"""Arrange view — track lanes, waveforms, lip-flap lane, timecode ruler, playhead.
 
 Waveforms are drawn only for the visible region from a cached peak pyramid,
 so hour-long takes scroll and zoom smoothly; playhead moves repaint only two
@@ -14,10 +14,13 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from app.timeline.model import Timeline, Track
 from app.ui import palette
+from app.ui.icons import pixmap
 
-TRACK_HEADER_W = 148
+TRACK_HEADER_W = 184
 RULER_H = 34
-TRACK_H = 76
+LIP_H = 36
+TRACK_H = 84
+CLIP_LABEL_H = 15
 MIN_PPSS = 2.0
 MAX_PPSS = 600.0
 DEFAULT_PPSS = 90.0
@@ -125,18 +128,50 @@ class ArrangeCanvas(QtWidgets.QWidget):
         self.selected_track_id: Optional[int] = None
         self.playhead_sec = 0.0
         self.pps = DEFAULT_PPSS
+        self.fps = 25.0
         self.loop_in: Optional[float] = None
         self.loop_out: Optional[float] = None
         self.recording: Optional[Tuple[int, float, float]] = None  # (track_id, start, end)
+        self.lips = None  # MouthTrack of the picture (lip flaps lane)
+        self.lips_visible = True
+        self._closures: List[float] = []
+        self._speaking: Optional[np.ndarray] = None
+        self.sync_marks: Dict[int, list] = {}  # clip_id -> [(abs_start, abs_end, grade, offset_ms)]
+        self._fader_drag = None
         self.setMouseTracking(True)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self._recompute_size()
 
     # ------------------------------------------------------------------ state
+    @property
+    def top(self) -> int:
+        """y of the first track row (below the ruler and the lip lane)."""
+        return RULER_H + (LIP_H if self._lips_shown() else 0)
+
+    def _lips_shown(self) -> bool:
+        return self.lips is not None and self.lips_visible
+
     def refresh(self) -> None:
         if self.selected_track_id is None and self.timeline.tracks:
             self.selected_track_id = next(iter(self.timeline.tracks))
         self._recompute_size()
+        self.update()
+
+    def set_lips(self, track) -> None:
+        self.lips = track
+        if track is not None:
+            self._closures = track.closures()
+            self._speaking = track.speaking()
+        else:
+            self._closures, self._speaking = [], None
+        self._recompute_size()
+        self.update()
+
+    def set_sync_marks(self, clip_id: int, marks: Optional[list]) -> None:
+        if marks:
+            self.sync_marks[clip_id] = marks
+        else:
+            self.sync_marks.pop(clip_id, None)
         self.update()
 
     def _x_of(self, sec: float) -> float:
@@ -150,8 +185,8 @@ class ArrangeCanvas(QtWidgets.QWidget):
         if old_x == new_x:
             return
         h = self.height()
-        self.update(QtCore.QRect(old_x - 8, 0, 16, h))
-        self.update(QtCore.QRect(new_x - 8, 0, 16, h))
+        self.update(QtCore.QRect(old_x - 12, 0, 24, h))
+        self.update(QtCore.QRect(new_x - 12, 0, 24, h))
 
     def set_recording(self, rec: Optional[Tuple[int, float, float]]) -> None:
         self.recording = rec
@@ -172,6 +207,8 @@ class ArrangeCanvas(QtWidgets.QWidget):
 
     def _content_duration(self) -> float:
         end = max(30.0, self.timeline.end_time() + 2.0)
+        if self.lips is not None:
+            end = max(end, self.lips.duration + 2.0)
         if self.recording is not None:
             end = max(end, self.recording[2] + 10.0)
         return end
@@ -179,7 +216,7 @@ class ArrangeCanvas(QtWidgets.QWidget):
     def _recompute_size(self) -> None:
         track_count = max(1, len(self.timeline.tracks))
         width = TRACK_HEADER_W + int(self._content_duration() * self.pps) + 200
-        height = RULER_H + track_count * TRACK_H + 12
+        height = self.top + track_count * TRACK_H + 16
         self.setMinimumSize(width, height)
         self.resize(max(width, self.width() if self.width() < width else width), height)
 
@@ -188,26 +225,33 @@ class ArrangeCanvas(QtWidgets.QWidget):
         return list(self.timeline.tracks.values())
 
     def _track_at_y(self, y: float) -> Optional[Track]:
-        if y < RULER_H:
+        if y < self.top:
             return None
-        idx = int((y - RULER_H) // TRACK_H)
+        idx = int((y - self.top) // TRACK_H)
         tracks = self._tracks()
         return tracks[idx] if 0 <= idx < len(tracks) else None
+
+    def _row_y(self, idx: int) -> int:
+        return self.top + idx * TRACK_H
 
     def _sec_at_x(self, x: float) -> float:
         return max(0.0, (x - TRACK_HEADER_W) / self.pps)
 
     @staticmethod
     def _fader_rect(y0: int) -> QtCore.QRect:
-        return QtCore.QRect(80, y0 + 52, TRACK_HEADER_W - 90, 14)
+        return QtCore.QRect(16, y0 + 62, TRACK_HEADER_W - 70, 14)
 
     @staticmethod
     def _header_buttons(y0: int) -> Dict[str, QtCore.QRect]:
         return {
-            "arm": QtCore.QRect(10, y0 + 10, 26, 22),
-            "mute": QtCore.QRect(10, y0 + 36, 26, 22),
-            "solo": QtCore.QRect(40, y0 + 36, 26, 22),
+            "arm": QtCore.QRect(16, y0 + 36, 28, 20),
+            "mute": QtCore.QRect(48, y0 + 36, 28, 20),
+            "solo": QtCore.QRect(80, y0 + 36, 28, 20),
         }
+
+    @staticmethod
+    def _clip_box(x: float, y0: int, w: float) -> QtCore.QRectF:
+        return QtCore.QRectF(x, y0 + 6, w, TRACK_H - 12)
 
     def _clip_hit(self, x: float, y: float) -> tuple[Optional[int], Optional[int]]:
         track = self._track_at_y(y)
@@ -215,9 +259,11 @@ class ArrangeCanvas(QtWidgets.QWidget):
             return None, None
         sec = self._sec_at_x(x)
         idx = self._tracks().index(track)
-        y0 = RULER_H + idx * TRACK_H
-        rel_y = y - (y0 + 8)
-        lane_h = TRACK_H - 16
+        y0 = self._row_y(idx)
+        box = self._clip_box(0, y0, 1)
+        lanes_top = box.y() + CLIP_LABEL_H
+        lane_h = box.height() - CLIP_LABEL_H
+        rel_y = y - lanes_top
         for clip in track.clips:
             if not (clip.start <= sec < clip.end):
                 continue
@@ -231,7 +277,6 @@ class ArrangeCanvas(QtWidgets.QWidget):
     # ------------------------------------------------------------------ painting
     def paintEvent(self, event: QtGui.QPaintEvent) -> None:  # noqa: N802
         painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
         exposed = event.rect()
         painter.fillRect(exposed, palette.qcolor(palette.BG_DEEP))
         vis_x0, vis_x1 = exposed.left(), exposed.right() + 1
@@ -239,19 +284,20 @@ class ArrangeCanvas(QtWidgets.QWidget):
         sec1 = max(0.0, (vis_x1 - TRACK_HEADER_W) / self.pps)
         h = self.height()
         sr = self.timeline.sample_rate
-
+        top = self.top
         tracks = self._tracks()
         any_solo = any(t.solo for t in tracks)
-        # 1) lane backgrounds
+
+        # 1) lane backgrounds (selected row slightly lifted)
         for idx, track in enumerate(tracks):
-            y0 = RULER_H + idx * TRACK_H
+            y0 = self._row_y(idx)
             if y0 > exposed.bottom() or y0 + TRACK_H < exposed.top():
                 continue
-            painter.fillRect(
-                max(TRACK_HEADER_W, vis_x0), y0, vis_x1 - max(TRACK_HEADER_W, vis_x0), TRACK_H,
-                palette.qcolor(palette.BG_PANEL if idx % 2 == 0 else palette.BG_DEEP),
-            )
-        # 2) grid under the clips
+            bg = palette.BG_TRACK if track.id == self.selected_track_id else (palette.BG_PANEL if idx % 2 == 0 else palette.BG_DEEP)
+            painter.fillRect(max(TRACK_HEADER_W, vis_x0), y0, vis_x1 - max(TRACK_HEADER_W, vis_x0), TRACK_H, palette.qcolor(bg))
+            painter.fillRect(max(TRACK_HEADER_W, vis_x0), y0 + TRACK_H - 1, vis_x1 - max(TRACK_HEADER_W, vis_x0), 1, palette.qcolor(palette.GRID_MINOR))
+
+        # 2) grid
         step = self._grid_step()
         grid_t = int(sec0 // step) * step
         grid_marks = []
@@ -260,11 +306,19 @@ class ArrangeCanvas(QtWidgets.QWidget):
             grid_marks.append((grid_t, major))
             x = int(self._x_of(grid_t))
             painter.setPen(palette.qcolor(palette.GRID_MAJOR if major else palette.GRID_MINOR))
-            painter.drawLine(x, RULER_H, x, h)
+            painter.drawLine(x, top, x, h)
             grid_t += step
-        # 3) clips
+
+        # 3) loop region wash under the clips
+        loop_ok = self.loop_in is not None and self.loop_out is not None and self.loop_out > self.loop_in
+        if loop_ok:
+            lx0, lx1 = self._x_of(self.loop_in), self._x_of(self.loop_out)
+            painter.fillRect(QtCore.QRectF(lx0, top, lx1 - lx0, h - top), palette.qcolor(palette.BRAND_A, 22))
+
+        # 4) clips
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
         for idx, track in enumerate(tracks):
-            y0 = RULER_H + idx * TRACK_H
+            y0 = self._row_y(idx)
             if y0 > exposed.bottom() or y0 + TRACK_H < exposed.top():
                 continue
             selected = track.id == self.selected_track_id
@@ -279,67 +333,151 @@ class ArrangeCanvas(QtWidgets.QWidget):
             rec_track, rs, re_ = self.recording
             ids = [t.id for t in tracks]
             if rec_track in ids:
-                y0 = RULER_H + ids.index(rec_track) * TRACK_H
+                y0 = self._row_y(ids.index(rec_track))
                 rx0, rx1 = self._x_of(rs), self._x_of(max(rs, re_))
-                painter.fillRect(QtCore.QRectF(rx0, y0 + 8, max(2.0, rx1 - rx0), TRACK_H - 16), QtGui.QColor(229, 72, 77, 90))
-                painter.setPen(QtGui.QPen(QtGui.QColor("#e5484d"), 1))
-                painter.drawRect(QtCore.QRectF(rx0, y0 + 8, max(2.0, rx1 - rx0), TRACK_H - 16))
+                box = self._clip_box(rx0, y0, max(3.0, rx1 - rx0))
+                painter.setPen(QtGui.QPen(palette.qcolor(palette.ACCENT_RECORD), 1.5))
+                painter.setBrush(palette.qcolor(palette.ACCENT_RECORD, 60))
+                painter.drawRoundedRect(box, 6, 6)
+                painter.setPen(palette.qcolor("#ffffff"))
+                painter.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.Bold))
+                if box.width() > 50:
+                    painter.drawText(box.adjusted(8, 2, -4, 0), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop, "● REC")
 
-        # ruler
-        painter.fillRect(vis_x0, 0, vis_x1 - vis_x0, RULER_H, palette.qcolor(palette.BG_HEADER))
-        painter.setFont(QtGui.QFont("Segoe UI", 8))
+        # 5) lip lane
+        if self._lips_shown():
+            self._paint_lips(painter, vis_x0, vis_x1, sec0, sec1)
+
+        # 6) ruler
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
+        painter.fillRect(vis_x0, 0, vis_x1 - vis_x0, RULER_H, palette.qcolor(palette.BG_TRANSPORT))
+        painter.setFont(QtGui.QFont("Consolas", 8))
         for grid_t, major in grid_marks:
             x = int(self._x_of(grid_t))
-            painter.setPen(palette.qcolor(palette.GRID_MAJOR if major else palette.GRID_MINOR))
-            painter.drawLine(x, RULER_H - (10 if major else 5), x, RULER_H)
+            painter.setPen(palette.qcolor(palette.BORDER_LIGHT if major else palette.GRID_MAJOR))
+            painter.drawLine(x, RULER_H - (12 if major else 5), x, RULER_H)
             if major:
-                painter.setPen(palette.qcolor(palette.TEXT_DIM))
-                painter.drawText(x + 4, 20, self._fmt_time(grid_t))
+                painter.setPen(palette.qcolor(palette.TEXT_SECONDARY))
+                painter.drawText(x + 5, RULER_H - 6, self._fmt_time(grid_t))
         painter.setPen(palette.qcolor(palette.BORDER))
-        painter.drawLine(vis_x0, RULER_H, vis_x1, RULER_H)
+        painter.drawLine(vis_x0, RULER_H - 1, vis_x1, RULER_H - 1)
 
-        if self.loop_in is not None and self.loop_out is not None and self.loop_out > self.loop_in:
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        if loop_ok:
             lx0, lx1 = self._x_of(self.loop_in), self._x_of(self.loop_out)
-            painter.fillRect(int(lx0), RULER_H, int(lx1 - lx0), h - RULER_H, QtGui.QColor(255, 180, 60, 28))
-            painter.fillRect(int(lx0), RULER_H - 6, int(lx1 - lx0), 6, QtGui.QColor(255, 180, 60, 160))
-            painter.setPen(QtGui.QPen(palette.qcolor(palette.ACCENT_ORANGE), 1))
-            painter.drawLine(int(lx0), RULER_H, int(lx0), h)
-            painter.drawLine(int(lx1), RULER_H, int(lx1), h)
+            band = QtCore.QRectF(lx0, 3, max(4.0, lx1 - lx0), 9)
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(QtGui.QBrush(palette.brand_gradient(lx0, 0, lx1, 0)))
+            painter.drawRoundedRect(band, 4.5, 4.5)
+            painter.setPen(QtGui.QPen(palette.qcolor(palette.BRAND_A, 150), 1))
+            painter.drawLine(QtCore.QPointF(lx0, top), QtCore.QPointF(lx0, h))
+            painter.drawLine(QtCore.QPointF(lx1, top), QtCore.QPointF(lx1, h))
 
-        painter.setPen(QtGui.QPen(palette.qcolor(palette.ACCENT_VIOLET), 1, QtCore.Qt.PenStyle.DashLine))
+        # markers: flag in the ruler + hairline
+        painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Bold))
+        fm = painter.fontMetrics()
         for marker in self.timeline.markers.values():
             mx = self._x_of(marker.position)
-            if vis_x0 - 60 <= mx <= vis_x1:
-                painter.drawLine(int(mx), RULER_H, int(mx), h)
-                painter.drawText(int(mx) + 3, RULER_H - 8, marker.name)
+            if not (vis_x0 - 140 <= mx <= vis_x1):
+                continue
+            painter.setPen(QtGui.QPen(palette.qcolor(palette.ACCENT_VIOLET, 140), 1, QtCore.Qt.PenStyle.DashLine))
+            painter.drawLine(QtCore.QPointF(mx, RULER_H), QtCore.QPointF(mx, h))
+            tw = fm.horizontalAdvance(marker.name) + 10
+            flag = QtCore.QRectF(mx, 14, tw, 14)
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(palette.qcolor(palette.ACCENT_VIOLET))
+            painter.drawRoundedRect(flag, 3, 3)
+            painter.setPen(palette.qcolor("#16101f"))
+            painter.drawText(flag, QtCore.Qt.AlignmentFlag.AlignCenter, marker.name)
 
-        # headers last so they cover anything scrolled underneath
+        # 7) headers (sticky) cover anything scrolled underneath
         self._paint_headers(painter, tracks, exposed)
 
+        # 8) playhead with a soft glow
         ph_x = self._x_of(self.playhead_sec)
-        if vis_x0 - 8 <= ph_x <= vis_x1 + 8:
-            painter.setPen(QtGui.QPen(palette.qcolor(palette.ACCENT_ORANGE), 2))
-            painter.drawLine(int(ph_x), 0, int(ph_x), h)
-            painter.setBrush(palette.qcolor(palette.ACCENT_ORANGE))
-            painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(ph_x - 6, 0), QtCore.QPointF(ph_x + 6, 0), QtCore.QPointF(ph_x, 10)]))
+        if vis_x0 - 12 <= ph_x <= vis_x1 + 12 and ph_x >= self._header_x() + TRACK_HEADER_W - 1:
+            painter.setPen(QtGui.QPen(palette.qcolor(palette.BRAND_A, 45), 6))
+            painter.drawLine(QtCore.QPointF(ph_x, RULER_H), QtCore.QPointF(ph_x, h))
+            painter.setPen(QtGui.QPen(palette.qcolor(palette.BRAND_A), 1.6))
+            painter.drawLine(QtCore.QPointF(ph_x, 0), QtCore.QPointF(ph_x, h))
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(palette.qcolor(palette.BRAND_A))
+            head = QtGui.QPainterPath()
+            head.addRoundedRect(QtCore.QRectF(ph_x - 6, 1, 12, 10), 3, 3)
+            head.moveTo(ph_x - 6, 9)
+            head.lineTo(ph_x + 6, 9)
+            head.lineTo(ph_x, 16)
+            head.closeSubpath()
+            painter.drawPath(head)
 
         if not tracks:
             painter.setPen(palette.qcolor(palette.TEXT_DIM))
-            painter.drawText(TRACK_HEADER_W + 20, RULER_H + 40, "Arm a track (R) and hit Record — or Import audio")
+            painter.setFont(QtGui.QFont("Segoe UI", 11))
+            painter.drawText(TRACK_HEADER_W + 24, top + 48, "Arm a track (R) and press Record — or import audio")
         painter.end()
 
     def _grid_step(self) -> float:
         for step in (0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0):
-            if step * self.pps >= 40:
+            if step * self.pps >= 48:
                 return step
         return 1800.0
 
-    @staticmethod
-    def _fmt_time(t: float) -> str:
-        if t >= 60:
-            return f"{int(t // 60)}:{int(t % 60):02d}"
-        return f"{t:g}s"
+    def _fmt_time(self, t: float) -> str:
+        fps = max(1, int(round(self.fps)))
+        frames = int(round(t * self.fps))
+        s, ff = divmod(frames, fps)
+        m, s = divmod(s, 60)
+        if self._grid_step() < 1.0:
+            return f"{m:02d}:{s:02d}:{ff:02d}"
+        return f"{m:02d}:{s:02d}"
 
+    # ------------------------------------------------------------------ lips
+    def _paint_lips(self, painter: QtGui.QPainter, vis_x0: int, vis_x1: int, sec0: float, sec1: float) -> None:
+        lips = self.lips
+        y0, y1 = RULER_H, RULER_H + LIP_H
+        x_a = max(TRACK_HEADER_W, vis_x0)
+        painter.fillRect(QtCore.QRectF(x_a, y0, vis_x1 - x_a, LIP_H), palette.qcolor(palette.BG_PANEL))
+        base = y1 - 5
+        amp = LIP_H - 10
+        cols = np.arange(x_a, vis_x1, 2, dtype=np.float64)
+        if len(cols) >= 2:
+            t = (cols - TRACK_HEADER_W) / self.pps
+            idx = t * lips.fps
+            n = len(lips.openness)
+            valid = (idx >= 0) & (idx < n - 1)
+            vals = np.zeros_like(t)
+            if np.any(valid):
+                vals[valid] = np.interp(idx[valid], np.arange(n), lips.openness)
+            if self._speaking is not None and np.any(valid):
+                sp = np.zeros_like(t, dtype=bool)
+                sp[valid] = self._speaking[np.clip(idx[valid].astype(int), 0, n - 1)]
+                # speaking spans as a faint band
+                edges = np.diff(np.concatenate([[0], sp.astype(int), [0]]))
+                for s, e in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
+                    painter.fillRect(QtCore.QRectF(cols[s], y0 + 2, cols[min(e, len(cols) - 1)] - cols[s] + 2, LIP_H - 4),
+                                     palette.qcolor(palette.ACCENT_LIPS, 26))
+            path = QtGui.QPainterPath(QtCore.QPointF(cols[0], base))
+            for x, v in zip(cols, vals):
+                path.lineTo(x, base - v * amp)
+            path.lineTo(cols[-1], base)
+            path.closeSubpath()
+            grad = QtGui.QLinearGradient(0, y0, 0, base)
+            grad.setColorAt(0.0, palette.qcolor(palette.ACCENT_LIPS, 230))
+            grad.setColorAt(1.0, palette.qcolor(palette.ACCENT_LIPS, 60))
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(QtGui.QBrush(grad))
+            painter.drawPath(path)
+        # lip closures (p / b / m): the hard sync points
+        painter.setPen(QtGui.QPen(palette.qcolor("#ffffff", 200), 1.2))
+        for c in self._closures:
+            if sec0 - 0.1 <= c <= sec1 + 0.1:
+                cx = self._x_of(c)
+                painter.drawLine(QtCore.QPointF(cx, y0 + 3), QtCore.QPointF(cx, y0 + 9))
+                painter.drawLine(QtCore.QPointF(cx, base + 1), QtCore.QPointF(cx, y1 - 1))
+        painter.setPen(palette.qcolor(palette.BORDER))
+        painter.drawLine(QtCore.QPointF(x_a, y1 - 0.5), QtCore.QPointF(vis_x1, y1 - 0.5))
+
+    # ------------------------------------------------------------------ headers
     def _paint_headers(self, painter: QtGui.QPainter, tracks: List[Track], exposed: QtCore.QRect) -> None:
         # The header column is drawn at the left of the *viewport*, so it stays visible while scrolling.
         hx = self._header_x()
@@ -347,60 +485,92 @@ class ArrangeCanvas(QtWidgets.QWidget):
             return
         painter.save()
         painter.translate(hx, 0)
-        painter.fillRect(0, 0, TRACK_HEADER_W, RULER_H, palette.qcolor(palette.BG_HEADER))
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        painter.fillRect(0, 0, TRACK_HEADER_W, self.height(), palette.qcolor(palette.BG_PANEL))
+        # corner: project tracks title over the ruler
+        painter.fillRect(0, 0, TRACK_HEADER_W, RULER_H, palette.qcolor(palette.BG_TRANSPORT))
+        painter.setPen(palette.qcolor(palette.TEXT_DIM))
+        painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Bold))
+        painter.drawText(QtCore.QRect(16, 0, TRACK_HEADER_W, RULER_H), QtCore.Qt.AlignmentFlag.AlignVCenter,
+                         f"TRACKS · {len(tracks)}")
+        if self._lips_shown():
+            painter.fillRect(0, RULER_H, TRACK_HEADER_W, LIP_H, palette.qcolor(palette.BG_PANEL))
+            painter.drawPixmap(14, RULER_H + 8, pixmap("lips", palette.ACCENT_LIPS, 16))
+            painter.setPen(palette.qcolor(palette.TEXT_SECONDARY))
+            painter.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.DemiBold))
+            painter.drawText(38, RULER_H + 15, "Lip flaps")
+            painter.setPen(palette.qcolor(palette.TEXT_DIM))
+            painter.setFont(QtGui.QFont("Segoe UI", 7))
+            face = float(np.mean(self.lips.face)) * 100 if len(self.lips.face) else 0.0
+            painter.drawText(38, RULER_H + 27, f"face {face:.0f}% · {len(self._closures)} closures")
+            painter.setPen(palette.qcolor(palette.BORDER))
+            painter.drawLine(0, RULER_H + LIP_H - 1, TRACK_HEADER_W, RULER_H + LIP_H - 1)
         any_solo = any(t.solo for t in tracks)
         for idx, track in enumerate(tracks):
-            y0 = RULER_H + idx * TRACK_H
+            y0 = self._row_y(idx)
             selected = track.id == self.selected_track_id
-            painter.fillRect(0, y0, TRACK_HEADER_W, TRACK_H, palette.qcolor(palette.BG_RAISED if selected else palette.BG_TRACK))
-            painter.setPen(palette.qcolor(palette.BORDER))
-            painter.drawLine(0, y0 + TRACK_H - 1, TRACK_HEADER_W, y0 + TRACK_H - 1)
-            btns = self._header_buttons(y0)
-            states = {
-                "arm": (track.armed, palette.ACCENT_ARM if not track.is_guide else palette.BG_HEADER, "R"),
-                "mute": (track.muted, "#4a8fe7", "M"),
-                "solo": (track.solo, "#e8c547", "S"),
-            }
-            for key, rect in btns.items():
-                on, color, text = states[key]
-                if key == "arm" and track.is_guide:
-                    continue
-                painter.setPen(QtCore.Qt.PenStyle.NoPen)
-                painter.setBrush(palette.qcolor(color if on else palette.BG_HEADER))
-                painter.drawRoundedRect(rect, 5, 5)
-                painter.setPen(palette.qcolor("#000" if on else palette.TEXT_SECONDARY))
-                painter.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.Bold))
-                painter.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, text)
-            painter.fillRect(72, y0 + 12, 3, TRACK_H - 24, palette.qcolor(track.color))
+            row = QtCore.QRectF(6, y0 + 4, TRACK_HEADER_W - 12, TRACK_H - 8)
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(palette.qcolor(palette.BG_HEADER if selected else palette.BG_RAISED))
+            painter.drawRoundedRect(row, 9, 9)
+            if selected:
+                painter.setPen(QtGui.QPen(palette.qcolor(track.color, 150), 1))
+                painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(row, 9, 9)
+            # colour tab
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(palette.qcolor(track.color))
+            painter.drawRoundedRect(QtCore.QRectF(6, y0 + 14, 4, TRACK_H - 28), 2, 2)
+            # name + info
             painter.setPen(palette.qcolor(palette.TEXT_PRIMARY if selected else palette.TEXT_SECONDARY))
-            painter.setFont(QtGui.QFont("Segoe UI", 9, QtGui.QFont.Weight.DemiBold if selected else QtGui.QFont.Weight.Normal))
-            name_rect = QtCore.QRect(80, y0 + 10, TRACK_HEADER_W - 84, 18)
+            painter.setFont(QtGui.QFont("Segoe UI", 9, QtGui.QFont.Weight.Bold))
+            name_rect = QtCore.QRect(16, y0 + 9, TRACK_HEADER_W - 30, 16)
             painter.drawText(name_rect, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                              painter.fontMetrics().elidedText(track.name, QtCore.Qt.TextElideMode.ElideRight, name_rect.width()))
-            painter.setPen(palette.qcolor(palette.TEXT_DIM))
-            painter.setFont(QtGui.QFont("Segoe UI", 7))
-            info = "guide · dry" if track.is_guide else ("FX on" if track.monitor_processed else "dry")
+            parts = ["guide" if track.is_guide else ("FX" if track.monitor_processed else "dry")]
+            if track.plugins:
+                parts.append(f"{len([s for s in track.plugins if s.enabled])} inserts")
             if track.muted or (any_solo and not track.solo):
-                info += " · silent"
-            painter.drawText(80, y0 + 44, info)
-            # volume fader
-            fr = self._fader_rect(y0)
-            painter.setPen(QtCore.Qt.PenStyle.NoPen)
-            painter.setBrush(palette.qcolor(palette.BG_HEADER))
-            painter.drawRoundedRect(fr, 3, 3)
-            pos = fader_db_to_pos(track.volume_db)
-            fill = QtCore.QRect(fr.x(), fr.y(), int(fr.width() * pos), fr.height())
-            painter.setBrush(palette.qcolor(track.color))
-            painter.setOpacity(0.55)
-            painter.drawRoundedRect(fill, 3, 3)
-            painter.setOpacity(1.0)
-            unity_x = fr.x() + int(fr.width() * fader_db_to_pos(0.0))
+                parts.append("silent")
             painter.setPen(palette.qcolor(palette.TEXT_DIM))
-            painter.drawLine(unity_x, fr.y() + 1, unity_x, fr.bottom() - 1)
-            painter.setPen(palette.qcolor(palette.TEXT_PRIMARY))
             painter.setFont(QtGui.QFont("Segoe UI", 7))
-            label = "-inf" if track.volume_db <= FADER_MIN_DB else f"{track.volume_db:+.1f} dB"
-            painter.drawText(fr, QtCore.Qt.AlignmentFlag.AlignCenter, label)
+            painter.drawText(16, y0 + 31, " · ".join(parts))
+            # pills
+            states = {
+                "arm": (track.armed, palette.ACCENT_RECORD, "R"),
+                "mute": (track.muted, palette.ACCENT_BLUE, "M"),
+                "solo": (track.solo, palette.SYNC_CLOSE, "S"),
+            }
+            painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Black))
+            for key, rect in self._header_buttons(y0).items():
+                if key == "arm" and track.is_guide:
+                    continue
+                on, color, text = states[key]
+                painter.setPen(QtCore.Qt.PenStyle.NoPen if on else QtGui.QPen(palette.qcolor(palette.BORDER_LIGHT), 1))
+                painter.setBrush(palette.qcolor(color) if on else palette.qcolor(palette.BG_DEEP))
+                painter.drawRoundedRect(QtCore.QRectF(rect), 6, 6)
+                painter.setPen(palette.qcolor("#0b0d12" if on else palette.TEXT_SECONDARY))
+                painter.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, text)
+            # fader: slim track + fill + thumb, dB on the right
+            fr = self._fader_rect(y0)
+            groove = QtCore.QRectF(fr.x(), fr.center().y() - 2, fr.width(), 4)
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(palette.qcolor(palette.BG_DEEP))
+            painter.drawRoundedRect(groove, 2, 2)
+            pos = fader_db_to_pos(track.volume_db)
+            painter.setBrush(palette.qcolor(track.color, 200))
+            painter.drawRoundedRect(QtCore.QRectF(groove.x(), groove.y(), groove.width() * pos, 4), 2, 2)
+            ux = fr.x() + fr.width() * fader_db_to_pos(0.0)
+            painter.setPen(QtGui.QPen(palette.qcolor(palette.TEXT_DIM), 1))
+            painter.drawLine(QtCore.QPointF(ux, groove.y() - 3), QtCore.QPointF(ux, groove.bottom() + 3))
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(palette.qcolor(palette.TEXT_PRIMARY))
+            painter.drawEllipse(QtCore.QPointF(fr.x() + fr.width() * pos, groove.center().y()), 5, 5)
+            painter.setPen(palette.qcolor(palette.TEXT_SECONDARY))
+            painter.setFont(QtGui.QFont("Consolas", 7))
+            label = "-inf" if track.volume_db <= FADER_MIN_DB else f"{track.volume_db:+.1f}"
+            painter.drawText(QtCore.QRect(fr.right() + 6, fr.y(), 44, fr.height()),
+                             QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter, label + " dB")
         painter.setPen(palette.qcolor(palette.BORDER))
         painter.drawLine(TRACK_HEADER_W - 1, 0, TRACK_HEADER_W - 1, self.height())
         painter.restore()
@@ -412,46 +582,94 @@ class ArrangeCanvas(QtWidgets.QWidget):
             return area.horizontalScrollBar().value()
         return 0
 
+    # ------------------------------------------------------------------ clips
     def _paint_clip(self, painter, track, clip, y0, selected, dimmed, vis_x0, vis_x1, sr) -> None:
         x_start = self._x_of(clip.start)
         clip_w = max(4.0, (clip.end - clip.start) * self.pps)
-        clip_rect = QtCore.QRectF(x_start, y0 + 8, clip_w, TRACK_H - 16)
+        box = self._clip_box(x_start, y0, clip_w)
+        color = palette.qcolor(track.color)
+        painter.setOpacity(0.45 if dimmed else 1.0)
+        # body
+        body = QtGui.QLinearGradient(0, box.top(), 0, box.bottom())
+        body.setColorAt(0.0, palette.qcolor(track.color, 70 if selected else 48))
+        body.setColorAt(1.0, palette.qcolor(track.color, 26 if selected else 16))
+        painter.setPen(QtGui.QPen(palette.qcolor(track.color, 230 if selected else 120), 1.3 if selected else 1.0))
+        painter.setBrush(QtGui.QBrush(body))
+        painter.drawRoundedRect(box, 6, 6)
+        # label strip
         takes = clip.takes
+        active = clip.active_take()
+        active_idx = takes.index(active) if active in takes else 0
+        label_rect = QtCore.QRectF(box.x(), box.y(), box.width(), CLIP_LABEL_H)
+        painter.save()
+        clip_path = QtGui.QPainterPath()
+        clip_path.addRoundedRect(box, 6, 6)
+        painter.setClipPath(clip_path)
+        painter.fillRect(label_rect, palette.qcolor(track.color, 110 if selected else 70))
+        if box.width() > 36:
+            painter.setPen(palette.qcolor("#0b0d12") if selected else palette.qcolor(palette.TEXT_PRIMARY))
+            painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Bold))
+            text = f"{track.name} · take {chr(ord('A') + active_idx % 26)}" + (f" of {len(takes)}" if len(takes) > 1 else "")
+            painter.drawText(label_rect.adjusted(7, 0, -4, 0), QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
+                             painter.fontMetrics().elidedText(text, QtCore.Qt.TextElideMode.ElideRight, int(label_rect.width() - 10)))
+        # take lanes + waveforms
         take_count = max(1, len(takes))
-        lane_h = clip_rect.height() / take_count
+        lanes_top = box.y() + CLIP_LABEL_H
+        lane_h = (box.height() - CLIP_LABEL_H) / take_count
         spp = sr / self.pps
         for lane_idx, take in enumerate(takes):
             if not take.has_audio():
                 continue
-            lane_rect = QtCore.QRectF(clip_rect.x(), clip_rect.y() + lane_idx * lane_h, clip_rect.width(), lane_h - 1)
+            lane = QtCore.QRectF(box.x(), lanes_top + lane_idx * lane_h, box.width(), lane_h)
             is_active = take.active
-            wave_color = palette.WAVE_ARMED if track.armed else palette.WAVE_FILL
-            fill = wave_color if (is_active and selected) else palette.WAVE_FILL_DIM
-            painter.setPen(QtCore.Qt.PenStyle.NoPen)
-            painter.setBrush(palette.qcolor(fill))
-            painter.setOpacity((0.35 if is_active else 0.15) * (0.5 if dimmed else 1.0))
-            painter.drawRoundedRect(lane_rect, 3, 3)
-            painter.setOpacity(0.45 if dimmed else 1.0)
             if take_count > 1:
-                painter.setPen(palette.qcolor(palette.TEXT_DIM))
+                if is_active:
+                    painter.fillRect(lane, palette.qcolor(track.color, 30))
+                painter.setPen(palette.qcolor(palette.TEXT_SECONDARY if is_active else palette.TEXT_DIM))
                 painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Bold))
-                painter.drawText(int(lane_rect.x()) + 3, int(lane_rect.y()) + 10, chr(ord("A") + lane_idx % 26))
-            inner = lane_rect.adjusted(0, 2, 0, -2)
+                painter.drawText(int(lane.x()) + 4, int(lane.y()) + 10, chr(ord("A") + lane_idx % 26))
+                if lane_idx:
+                    painter.setPen(palette.qcolor(track.color, 50))
+                    painter.drawLine(lane.topLeft(), lane.topRight())
+            inner = lane.adjusted(0, 2, 0, -2)
             px0 = int(max(inner.left(), vis_x0))
             px1 = int(min(inner.right(), vis_x1))
-            if px1 > px0:
-                col0 = int(px0 - x_start)
-                col1 = int(px1 - x_start)
-                peaks = column_peaks(take.data, spp, col0, col1)
-                mid = inner.center().y()
-                max_h = max(1.0, inner.height() / 2 - 1)
-                hh = np.minimum(peaks, 1.0) * max_h
-                xs = np.arange(px0, px0 + len(hh))
-                lines = [QtCore.QLineF(float(x), mid - float(v), float(x), mid + float(v)) for x, v in zip(xs, hh) if v > 0.3]
-                painter.setPen(QtGui.QPen(palette.qcolor(wave_color if is_active else palette.WAVE_FILL_DIM), 1))
-                if lines:
-                    painter.drawLines(lines)
-            painter.setOpacity(1.0)
+            if px1 <= px0:
+                continue
+            peaks = column_peaks(take.data, spp, int(px0 - x_start), int(px1 - x_start))
+            mid = inner.center().y()
+            max_h = max(1.0, inner.height() / 2 - 1)
+            hh = np.minimum(peaks, 1.0) * max_h
+            xs = np.arange(px0, px0 + len(hh))
+            lines = [QtCore.QLineF(float(x), mid - float(v), float(x), mid + float(v)) for x, v in zip(xs, hh) if v > 0.3]
+            if lines:
+                if is_active:
+                    wave = QtGui.QLinearGradient(0, inner.top(), 0, inner.bottom())
+                    c_hi = color.lighter(135)
+                    wave.setColorAt(0.0, c_hi)
+                    wave.setColorAt(0.5, color)
+                    wave.setColorAt(1.0, c_hi)
+                    painter.setPen(QtGui.QPen(QtGui.QBrush(wave), 1))
+                else:
+                    painter.setPen(QtGui.QPen(palette.qcolor(track.color, 70), 1))
+                painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, False)
+                painter.drawLines(lines)
+                painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        # sync grades along the bottom edge
+        marks = self.sync_marks.get(clip.id)
+        if marks:
+            colors = {"good": palette.SYNC_GOOD, "close": palette.SYNC_CLOSE, "off": palette.SYNC_OFF}
+            painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Bold))
+            for a, b, grade, off in marks:
+                mx0, mx1 = self._x_of(a), self._x_of(b)
+                bar = QtCore.QRectF(mx0, box.bottom() - 4, max(2.0, mx1 - mx0), 4)
+                painter.fillRect(bar, palette.qcolor(colors.get(grade, palette.TEXT_DIM)))
+                if mx1 - mx0 > 44 and grade != "good":
+                    painter.setPen(palette.qcolor(colors.get(grade, palette.TEXT_DIM)))
+                    painter.drawText(QtCore.QRectF(mx0 + 2, box.bottom() - 17, mx1 - mx0, 12),
+                                     QtCore.Qt.AlignmentFlag.AlignLeft, f"{off:+.0f} ms")
+        painter.restore()
+        painter.setOpacity(1.0)
 
     # ------------------------------------------------------------------ input
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802
@@ -463,12 +681,12 @@ class ArrangeCanvas(QtWidgets.QWidget):
                 return
             idx = self._tracks().index(track)
             local = QtCore.QPoint(int(x - hx), int(y))
-            fr = self._fader_rect(RULER_H + idx * TRACK_H)
+            fr = self._fader_rect(self._row_y(idx))
             if fr.adjusted(-2, -3, 2, 3).contains(local) and event.button() == QtCore.Qt.MouseButton.LeftButton:
                 self._fader_drag = (track.id, track.volume_db, fr)
                 self._fader_set(track, local.x(), fr)
                 return
-            for key, rect in self._header_buttons(RULER_H + idx * TRACK_H).items():
+            for key, rect in self._header_buttons(self._row_y(idx)).items():
                 if rect.contains(local):
                     if key == "arm" and not track.is_guide:
                         self.armToggled.emit(track.id)
@@ -512,7 +730,7 @@ class ArrangeCanvas(QtWidgets.QWidget):
         if track is None:
             return None
         idx = self._tracks().index(track)
-        fr = self._fader_rect(RULER_H + idx * TRACK_H)
+        fr = self._fader_rect(self._row_y(idx))
         local = QtCore.QPoint(int(x - hx), int(y))
         return (track, fr, local) if fr.adjusted(-2, -3, 2, 3).contains(local) else None
 
@@ -630,6 +848,25 @@ class ArrangeView(QtWidgets.QScrollArea):
 
     def set_loop_region(self, loop_in: Optional[float], loop_out: Optional[float]) -> None:
         self.canvas.set_loop_region(loop_in, loop_out)
+
+    def set_lips(self, track) -> None:
+        self.canvas.set_lips(track)
+
+    def set_lips_visible(self, visible: bool) -> None:
+        self.canvas.lips_visible = visible
+        self.canvas._recompute_size()
+        self.canvas.update()
+
+    def set_sync_marks(self, clip_id: int, marks) -> None:
+        self.canvas.set_sync_marks(clip_id, marks)
+
+    def clear_sync_marks(self) -> None:
+        self.canvas.sync_marks.clear()
+        self.canvas.update()
+
+    def set_fps(self, fps: float) -> None:
+        self.canvas.fps = fps if fps and fps > 0 else 25.0
+        self.canvas.update()
 
 
 __all__ = ["ArrangeView", "DEFAULT_PPSS", "column_peaks"]

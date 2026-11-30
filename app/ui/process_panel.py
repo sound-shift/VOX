@@ -50,7 +50,8 @@ class ProcessPanel(QtWidgets.QWidget):
         self._state = ProcessState()
         self.setMinimumWidth(280)
         self.setMaximumWidth(360)
-        self.setStyleSheet(f"background: {palette.BG_PANEL}; border-left: 1px solid {palette.BORDER};")
+        self.setObjectName("processPanel")
+        self.setStyleSheet(f"QWidget#processPanel {{ background: {palette.BG_PANEL}; }}")
         self._build_ui()
 
     def _build_ui(self) -> None:

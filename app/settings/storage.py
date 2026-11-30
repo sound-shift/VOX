@@ -55,6 +55,8 @@ DEFAULT_HOTKEYS = {
     "loop_out": "]",
     "toggle_loop": "\\",
     "punch_record": "P",
+    "nudge_left": "Alt+Left",
+    "nudge_right": "Alt+Right",
 }
 
 

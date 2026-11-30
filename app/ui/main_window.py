@@ -35,8 +35,10 @@ from app.ui.arrange_view import ArrangeView
 from app.ui.export_dialog import ExportDialog
 from app.ui.options_dialog import OptionsDialog
 from app.ui.start_screen import recent_projects, remember_project
+from app.ui import palette
 from app.ui.palette import TRACK_COLORS
 from app.ui.process_panel import ProcessPanel
+from app.ui.sync_panel import MODE_SAME, REF_BOTH, REF_LIPS, REF_VOICE, Inspector, SyncPanel
 from app.ui.transport_bar import TransportBar
 from app.ui.video_panel import VideoPanel
 from app.ui.workflow_tips import WorkflowTipsBar
@@ -128,7 +130,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.plugins = PluginHost(self.timeline.sample_rate)
         self._close_after_editor = False
         self._cycle_status = None
-        self._monitor_plugins: dict = {}  # slot uid -> (state, LivePlugin) used only by input monitoring
+        self._monitor_plugins: dict = {}
+        self._lips = None  # MouthTrack of the picture
+        self._video_fps = 25.0
+        self._streamers = True  # slot uid -> (state, LivePlugin) used only by input monitoring
         self.exporter = AudioExporter()
 
         self._build_ui()
@@ -174,6 +179,9 @@ class MainWindow(QtWidgets.QMainWindow):
         name = self.project_path.stem if self.project_path else "Untitled"
         star = " •" if self._dirty else ""
         self.setWindowTitle(f"{name}{star} — VOX ({self._mode_label()})")
+        if hasattr(self, "lbl_project"):
+            self.lbl_project.setText(f"{name}{star}")
+            self.lbl_mode.setText(self._mode_label().upper())
 
     def _mark_dirty(self) -> None:
         if not self._dirty:
@@ -200,19 +208,55 @@ class MainWindow(QtWidgets.QMainWindow):
         self.video_panel = VideoPanel(self)
         self.video_panel.importRequested.connect(self.import_video)
         self.video_panel.seekRequested.connect(self._seek_to)
-        root.addWidget(self.video_panel)
 
+        # kept for its API (workflow hints); the hints now live in the quick tour
         self.tips_bar = WorkflowTipsBar(self)
-        root.addWidget(self.tips_bar)
+        self.tips_bar.hide()
 
-        body = QtWidgets.QHBoxLayout()
+        body_widget = QtWidgets.QWidget(self)
+        body = QtWidgets.QHBoxLayout(body_widget)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         self.arrange_view = ArrangeView(self.timeline, self)
         self.process_panel = ProcessPanel(self)
+        self.sync_panel = SyncPanel(self)
+        self.inspector = Inspector(self.process_panel, self.sync_panel, self)
         body.addWidget(self.arrange_view, stretch=4)
-        body.addWidget(self.process_panel, stretch=0)
-        root.addLayout(body, stretch=1)
+        body.addWidget(self.inspector, stretch=0)
+
+        # picture above, tracks below; the user drags the divider
+        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical, self)
+        self.splitter.setHandleWidth(6)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setStyleSheet(
+            f"QSplitter::handle {{ background: {palette.BG_DEEP}; }}"
+            f" QSplitter::handle:hover {{ background: {palette.BORDER_LIGHT}; }}"
+        )
+        self.splitter.addWidget(self.video_panel)
+        self.splitter.addWidget(body_widget)
+        self.splitter.setStretchFactor(0, 2)
+        self.splitter.setStretchFactor(1, 3)
+        root.addWidget(self.splitter, stretch=1)
+
+        # project chip in the menu bar corner
+        chip = QtWidgets.QWidget()
+        chip_lay = QtWidgets.QHBoxLayout(chip)
+        chip_lay.setContentsMargins(0, 0, 10, 0)
+        chip_lay.setSpacing(8)
+        logo = QtWidgets.QLabel("VOX")
+        logo.setStyleSheet(f"color: {palette.BRAND_A}; font-weight: 900; letter-spacing: 2px;")
+        self.lbl_project = QtWidgets.QLabel("")
+        self.lbl_project.setStyleSheet(f"color: {palette.TEXT_PRIMARY}; font-weight: 600;")
+        self.lbl_mode = QtWidgets.QLabel("")
+        self.lbl_mode.setStyleSheet(
+            f"color: {palette.BRAND_A}; background: rgba(255,138,76,0.12); border: 1px solid rgba(255,138,76,0.35);"
+            " border-radius: 9px; padding: 1px 9px; font-size: 10px; font-weight: 700;"
+        )
+        chip_lay.addWidget(logo)
+        chip_lay.addWidget(self.lbl_project)
+        chip_lay.addWidget(self.lbl_mode)
+        self._chip = chip  # keep a Python reference: the menu bar does not own it until shown
+        self.menuBar().setCornerWidget(chip, QtCore.Qt.Corner.TopRightCorner)
 
         self.transport_bar = TransportBar(self)
         root.addWidget(self.transport_bar)
@@ -234,6 +278,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self.process_panel.pictureLockReferenceRequested.connect(self.use_picture_lock_reference)
         self.process_panel.isolateOfflineRequested.connect(self.isolate_take_offline)
         self.process_panel.presetChosen.connect(self._on_preset_chosen)
+        self.sync_panel.analyseRequested.connect(self.analyse_lips)
+        self.sync_panel.lipsVisibleToggled.connect(self.arrange_view.set_lips_visible)
+        self.sync_panel.alignRequested.connect(self.align_clip)
+        self.sync_panel.checkRequested.connect(self.check_sync)
+        self.sync_panel.nudgeRequested.connect(self.nudge_clip)
+        self.sync_panel.phraseActivated.connect(self._seek_to)
+        self.sync_panel.streamersToggled.connect(lambda on: setattr(self, "_streamers", on))
         self.process_panel.inputMonitorChanged.connect(self._on_input_monitor_changed)
         self.process_panel.pluginAddRequested.connect(self.add_plugin)
         self.process_panel.pluginEditRequested.connect(self.edit_plugin)
@@ -324,6 +375,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "loop_out": self.set_loop_out,
             "toggle_loop": self.toggle_loop_hotkey,
             "punch_record": self.punch_record,
+            "nudge_left": lambda: self.nudge_clip(-1),
+            "nudge_right": lambda: self.nudge_clip(1),
         }
         for action_name, handler in mapping.items():
             seq_text = bindings.get(action_name)
@@ -548,6 +601,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         pos = self.engine.position_sec()
         shown = max(0.0, pos)
+        if self._lips is not None:
+            self.video_panel.set_lip(self._lips.value_at(shown))
         self.transport.position = shown
         self.arrange_view.set_playhead(shown, follow=True)
         self.transport_bar.set_time(shown)
@@ -615,6 +670,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.transport_bar.set_playing(False)
         self.transport_bar.set_recording(False)
         self.video_panel.pause()
+        self.video_panel.set_recording(False)
+        self.video_panel.set_streamer(None)
         self.arrange_view.set_recording(None)
         if was_recording and result is not None:
             self._commit_recording(result)
@@ -626,6 +683,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.transport.locate(seconds)
         self.arrange_view.set_playhead(seconds)
         self.video_panel.seek(seconds)
+        if self._lips is not None:
+            self.video_panel.set_lip(self._lips.value_at(seconds))
         self._sync_transport_time()
         if self.engine.is_playing and not self.engine.is_recording:
             loop = self._loop_tuple()
@@ -701,6 +760,9 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._record_track_id = track_id
         self._update_input_monitor()
+        self.video_panel.set_recording(True)
+        if self._streamers and self.video_panel.has_video():
+            self.video_panel.set_streamer(cycle[0] if cycle is not None else start_sec)
         self.transport.play()
         self.transport_bar.set_recording(True)
         self.transport_bar.set_playing(True)
@@ -1245,6 +1307,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
         def work(progress, cancelled):
             data_sr = self.video_session.load(video_path, audio_dir, sr)
+            try:
+                from app.lipsync.mouth import probe_video
+
+                self._video_fps = probe_video(video_path)[2]
+            except Exception:
+                self._video_fps = 25.0
             proxy = None
             if use_proxy:
                 try:
@@ -1269,8 +1337,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 source=str(self.video_session.extracted_audio_path.resolve()),
             )
             self._persist_video_path()
+            self._apply_video_fps()
             self._timeline_changed()
-            self._set_status(f"Video loaded: {video_path.name} ({duration:.1f}s)")
+            self._set_status(f"Video loaded: {video_path.name} ({duration:.1f}s, {self._video_fps:g} fps)")
+            self._set_lips(None)
+            from app.lipsync import mouth
+
+            if mouth.available():
+                QtCore.QTimer.singleShot(0, self.analyse_lips)
 
         label = "Extracting audio and building a video proxy" if use_proxy else "Extracting audio"
         self._run_task(f"{label} \u2014 {video_path.name}\u2026", work, done, determinate=use_proxy)
@@ -1447,6 +1521,217 @@ class MainWindow(QtWidgets.QMainWindow):
             self.video_panel.load(shown)
             self.video_panel.set_muted(True)
             self.video_session.video_path = video
+            try:
+                from app.lipsync.mouth import MouthTrack, cached_path, probe_video
+
+                self._video_fps = probe_video(video)[2]
+                cached = cached_path(video, self._proxy_dir())
+                self._set_lips(MouthTrack.load(cached) if cached else None)
+            except Exception:
+                self._set_lips(None)
+            self._apply_video_fps()
+
+    # ================================================================== lip sync
+    def _apply_video_fps(self) -> None:
+        self.transport_bar.set_fps(self._video_fps)
+        self.arrange_view.set_fps(self._video_fps)
+        self.video_panel.set_fps(self._video_fps)
+
+    def _set_lips(self, track) -> None:
+        self._lips = track
+        self.arrange_view.set_lips(track)
+        self.video_panel.set_lip(track.value_at(self.transport.position) if track is not None else None)
+        if track is None:
+            self.sync_panel.set_lips_status("Not analysed yet" if self.video_session.video_path else "Import the picture first", False)
+        else:
+            face = float(track.face.mean()) * 100 if len(track.face) else 0.0
+            self.sync_panel.set_lips_status(
+                f"{len(track.openness)} frames at {track.fps:g} fps · face found in {face:.0f}% · "
+                f"{len(track.closures())} lip closures", True,
+            )
+
+    def analyse_lips(self) -> None:
+        from app.lipsync import mouth
+
+        video = self.video_session.video_path
+        if not video or not Path(video).exists():
+            QtWidgets.QMessageBox.information(self, "Lips", "Import the picture first (Picture panel → Import video).")
+            return
+        if not mouth.available():
+            QtWidgets.QMessageBox.warning(self, "Lips", "Lip reading needs the 'mediapipe' package and its face model.")
+            return
+        h = int(self.settings.get_option("video", "proxy_height", 540) or 540)
+        source = existing_proxy(Path(video), self._proxy_dir(), h) or Path(video)  # the proxy decodes much faster
+        cache_dir = self._proxy_dir()
+
+        def work(progress, cancelled):
+            track = mouth.analyze_video(source, progress=progress, cancelled=cancelled)
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            st = Path(video).stat()
+            track.save(cache_dir / f"{Path(video).stem}_lips_{st.st_size}_{int(st.st_mtime)}.npz")
+            return track
+
+        def done(track):
+            self._set_lips(track)
+            self._set_status("Lips read — pink lane = mouth opening, white ticks = lips closing")
+
+        self._run_task("Reading lips from the picture…", work, done, determinate=True)
+
+    def _guide_audio(self, start: float, end: float) -> np.ndarray:
+        """The guide (Picture Lock) track's audio over [start, end)."""
+        sr = self.timeline.sample_rate
+        n = max(0, int(round((end - start) * sr)))
+        out = np.zeros(n, dtype=np.float32)
+        s0 = int(round(start * sr))
+        for track in self.timeline.tracks.values():
+            if not track.is_guide:
+                continue
+            for clip in track.clips:
+                take = clip.active_take()
+                if take is None or not take.has_audio():
+                    continue
+                c0 = int(round(clip.start * sr))
+                a, b = max(s0, c0), min(s0 + n, c0 + len(take.data))
+                if b > a:
+                    out[a - s0 : b - s0] += np.asarray(take.data[a - c0 : b - c0], dtype=np.float32)
+        return out
+
+    def _lips_activity(self, start: float, n_frames: int) -> Optional[np.ndarray]:
+        """Lip movement at 100 Hz from *start* (0..1): openness inside speaking spans."""
+        if self._lips is None:
+            return None
+        tr = self._lips
+        t = start + np.arange(n_frames) / 100.0
+        idx = np.clip(t * tr.fps, 0, len(tr.openness) - 1)
+        speak = tr.speaking().astype(np.float32)
+        sp = np.interp(idx, np.arange(len(speak)), speak)
+        op = np.interp(idx, np.arange(len(tr.openness)), tr.openness)
+        return (sp * np.clip(op * 1.5, 0.35, 1.0)).astype(np.float32)
+
+    def _line_at_playhead(self):
+        track_id = self._selected_track_id()
+        if track_id is None:
+            return None, None, None
+        track = self.timeline.get_track(track_id)
+        if track.is_guide:
+            QtWidgets.QMessageBox.information(self, "Sync", "Select the dub track (not the guide).")
+            return None, None, None
+        clip, _ = self._clip_at_playhead(track_id, fallback_first=False)
+        take = clip.active_take() if clip else None
+        if clip is None or take is None or not take.has_audio():
+            QtWidgets.QMessageBox.information(self, "Sync", "Put the playhead on a clip of the dub track.")
+            return None, None, None
+        return track, clip, take
+
+    def align_clip(self, mode: str, reference: str, strength: float) -> None:
+        from app.lipsync.align import activity, align_to_guide, fit_to_activity
+
+        track, clip, take = self._line_at_playhead()
+        if clip is None:
+            return
+        sr = self.timeline.sample_rate
+        guide = self._guide_audio(clip.start, clip.end)
+        has_voice = len(guide) > 0 and float(np.sqrt(np.mean(guide.astype(np.float64) ** 2))) > 1e-4
+        dub = np.asarray(take.data, dtype=np.float32)
+        if mode == MODE_SAME:
+            if not has_voice:
+                QtWidgets.QMessageBox.information(
+                    self, "Align",
+                    "Word-by-word alignment needs the original voice on the guide track, but it is silent here.\n\n"
+                    "Use “Other language” and follow the lips instead.",
+                )
+                return
+        else:
+            n_frames = int(len(guide) / sr * 100)
+            lips = self._lips_activity(clip.start, n_frames)
+            voice = activity(guide, sr)[:n_frames] if has_voice else None
+            if reference == REF_LIPS and lips is None or reference != REF_LIPS and voice is None and lips is None:
+                QtWidgets.QMessageBox.information(
+                    self, "Align",
+                    "Nothing to follow: the guide track is silent and the lips have not been read yet.\n"
+                    "Sync tab → Read lips from the picture.",
+                )
+                return
+            if reference == REF_LIPS or voice is None:
+                ref_env = lips
+            elif reference == REF_VOICE or lips is None:
+                ref_env = voice
+            else:
+                m = min(len(voice), len(lips))
+                ref_env = np.maximum(voice[:m], 0.8 * lips[:m])
+
+        def work(progress, cancelled):
+            if mode == MODE_SAME:
+                return align_to_guide(dub, guide, sr, strength=strength, progress=progress)
+            return fit_to_activity(dub, sr, ref_env, strength=strength, progress=progress)
+
+        def done(result):
+            y, rep_ = result
+            self._undo_push()
+            new = np.asarray(y, dtype=np.float32)
+            self.timeline.add_take(clip, data=new, start=0.0, end=len(new) / sr, active=True)
+            self.arrange_view.set_sync_marks(clip.id, None)
+            self._timeline_changed()
+            self._set_status(
+                f"Aligned: moved up to {rep_.max_shift_ms:.0f} ms (avg {rep_.mean_shift_ms:.0f}), tempo {rep_.min_rate:.2f}–{rep_.max_rate:.2f}x — new take, original kept"
+            )
+            QtCore.QTimer.singleShot(0, self.check_sync)
+
+        what = "word by word" if mode == MODE_SAME else "to the picture"
+        self._run_task(f"Aligning the take {what}…", work, done, determinate=True)
+
+    def check_sync(self) -> None:
+        from app.lipsync.sync import ENV_RATE, measure_sync
+
+        track, clip, take = self._line_at_playhead()
+        if clip is None:
+            return
+        sr = self.timeline.sample_rate
+        dub = np.asarray(take.data, dtype=np.float32)
+        guide = self._guide_audio(clip.start, clip.start + len(dub) / sr)
+        has_voice = float(np.sqrt(np.mean(guide.astype(np.float64) ** 2))) > 1e-4 if len(guide) else False
+        fps = self._video_fps
+        if has_voice:
+            phrases = measure_sync(dub, guide, sr, fps=fps)
+            against = "the original voice"
+        elif self._lips is not None:
+            n = int(len(dub) / sr * ENV_RATE)
+            env = self._lips.envelope(ENV_RATE, n, start=clip.start)
+            phrases = measure_sync(dub, np.zeros(0, np.float32), sr, fps=fps, reference_env=env)
+            against = "the lips on screen"
+        else:
+            QtWidgets.QMessageBox.information(self, "Sync check", "No reference: the guide track is silent and the lips have not been read yet.")
+            return
+        from app.ui.transport_bar import timecode
+
+        marks, rows = [], []
+        for ph in phrases:
+            a, b = clip.start + ph.start, clip.start + ph.end
+            marks.append((a, b, ph.grade, ph.offset_ms))
+            rows.append((a, ph.offset_ms, ph.frames, ph.grade, timecode(a, fps)))
+        self.arrange_view.set_sync_marks(clip.id, marks)
+        self.sync_panel.set_phrases(rows, fps)
+        self.inspector.setCurrentWidget(self.sync_panel)
+        good = sum(1 for p in phrases if p.grade == "good")
+        self._set_status(f"Sync vs {against}: {good}/{len(phrases)} phrases within a frame")
+
+    def nudge_clip(self, frames: int) -> None:
+        track_id = self._selected_track_id()
+        if track_id is None:
+            return
+        clip, _ = self._clip_at_playhead(track_id, fallback_first=False)
+        if clip is None:
+            self._set_status("Nudge: put the playhead on a clip of the selected track")
+            return
+        dt = frames / max(1.0, self._video_fps)
+        if clip.start + dt < 0:
+            dt = -clip.start
+        self._undo_push()
+        clip.start += dt
+        clip.end += dt
+        self.arrange_view.set_sync_marks(clip.id, None)
+        self._timeline_changed()
+        self._set_status(f"Clip moved {frames:+d} frame{'s' if abs(frames) != 1 else ''} ({dt * 1000:+.0f} ms)")
 
     def _proxy_dir(self) -> Path:
         if self.project_path:
@@ -1692,7 +1977,6 @@ class MainWindow(QtWidgets.QMainWindow):
         QuickTour(self).exec()
 
     def _set_status(self, text: str) -> None:
-        self.transport_bar.set_status(text)
         self.statusBar().showMessage(text)
 
 

@@ -14,14 +14,18 @@ if ffmpeg and Path(ffmpeg).exists():
     binaries.append((ffmpeg, "third_party/ffmpeg"))
 binaries += collect_dynamic_libs("_sounddevice_data")  # PortAudio incl. the ASIO build
 binaries += collect_dynamic_libs("_soundfile_data")  # libsndfile
+binaries += collect_dynamic_libs("mediapipe")  # lip reading (tasks C API)
 
-datas = [(str(ROOT / "app" / "ui" / "vox.png"), "app/ui")]
+datas = [
+    (str(ROOT / "app" / "ui" / "vox.png"), "app/ui"),
+    (str(ROOT / "app" / "lipsync" / "models" / "face_landmarker.task"), "app/lipsync/models"),
+]
 datas += collect_data_files("_sounddevice_data")
 datas += collect_data_files("_soundfile_data")
 
 excludes = [
     # optional / dev-only, would add gigabytes or nothing useful
-    "torch", "torchaudio", "demucs", "tkinter", "matplotlib", "IPython", "pytest", "pyflakes",
+    "torch", "torchaudio", "demucs", "tkinter", "matplotlib", "cv2", "IPython", "pytest", "pyflakes",
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
     "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtQuick3D",
     "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtPdf", "PySide6.QtDesigner",
@@ -34,7 +38,11 @@ a = Analysis(  # noqa: F821
     pathex=[str(ROOT)],
     binaries=binaries,
     datas=datas,
-    hiddenimports=["app.dsp.separation", "app.dsp.ml_separation", "pedalboard", "scipy.ndimage", "scipy.signal"],
+    hiddenimports=[
+        "app.dsp.separation", "app.dsp.ml_separation", "pedalboard", "scipy.ndimage", "scipy.signal", "scipy.fft",
+        "app.lipsync.mouth", "app.lipsync.align", "app.lipsync.sync",
+        "mediapipe.tasks.python.vision.face_landmarker", "PySide6.QtSvg",
+    ],
     excludes=excludes,
     noarchive=False,
 )
