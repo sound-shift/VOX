@@ -38,6 +38,7 @@ On Windows you can simply run `start.bat`: it creates the environment on the loc
 * **Real-time processing.** *Monitor Processed* runs the selected track through the processing chain live — every knob is heard within ~0.15 s, nothing is pre-rendered or cached. Export runs the **same** chain offline, then normalizes loudness, so the export sounds exactly like the monitor.
 * **Hear yourself while recording.** *Hear mic* in the Channel Strip: **Direct** (dry) or **Processed** — the armed track's EQ, gate/compressor/limiter and zero-latency plug-ins, computed right inside the audio callback (≈0.6 ms per block). Denoise, isolation and de-reverb need look-ahead, so they are heard on playback and export, not in the headphones. The take itself is always recorded dry. For the shortest delay use **ASIO** with the **Lowest** (128-sample) buffer.
 * **Lip sync (Sync tab).** Importing a video builds a proxy and reads the lips on screen (Google MediaPipe Face Landmarker, runs locally, cached per video): the *Lip flaps* lane shows how open the speaking mouth is and marks every lip closure (p / b / m). **Align clip** makes a new, time-warped take — *same language* matches the dub to the original voice syllable by syllable (DTW + WSOLA, pitch untouched, like VocALign); *other language* moves and gently stretches phrases (0.75×–1.33×) to start and stop with the mouths and/or the original phrasing. **Check sync** grades every phrase in video frames (≤ 1 frame good, ≤ 3 close) against the original voice, or against the lips when the guide is silent. Clips nudge by one frame with Alt+← / Alt+→. Streamers (a white band ending in a flash on the cue frame) run across the picture before each take, with timecode burn-in and a REC badge.
+* **Dubbing script (Script tab).** *File → Import Script* reads subtitles (SRT, WebVTT) or a studio cue sheet (Excel, CSV/TSV — columns are recognised by their English, Russian or Ukrainian headers, or by content; the import dialog shows the guess, the frame rate and the programme start, e.g. 10:00:00:00, with a preview). Every line gets a block on the timeline's *Script* lane and a card in the list: timecode, character colour, status (to do / recorded / approved) and number of takes. Filter by character to record one actor, search, hide approved lines. Click a line to go to it, double-click (or Enter) to loop and rehearse it, **Record line** records it once with pre-roll; a take marks the lines it covers as recorded. The line runs over the picture with a wipe that follows the original actor's voice (pauses included), the next line appears with a countdown, and streamers run before every line. PgUp / PgDown jump between lines, ← / → step one frame, Shift+← / → one second. *⋯ → Export status report* writes a CSV for the studio.
 * **Cycle recording.** With the loop on, `*` records the loop region over and over; every complete pass becomes a take of the same clip (pick the best one in the take lanes).
 * **VST3 plug-ins.** Each track has insert slots after the channel strip (hosted through Spotify's *pedalboard*). The plug-in's latency is compensated, its own window opens with **Edit** while playback keeps running, and its settings are saved in the project. Export uses separate instances restored from those settings.
 * **Projects.** The start screen lists recent projects and creates new ones in their own folder (`Documents/VOX/<Name>/<Name>.voxproj` by default). Workflow, preset and every knob are saved with the project. *Save As* copies the audio into the new project's folder. *File → Clean Up Unused Audio* deletes takes nothing refers to any more. Projects from earlier VOX versions (samples stored inside the project) still open and are converted to take files on the next save.
@@ -110,6 +111,9 @@ First launch shows a **Quick tour** (View → Quick Tour to replay).
 | Loop in / out | `[` / `]` |
 | Toggle loop | `\` |
 | Cycle takes | L |
+| Step one frame / one second | ← → / Shift+← → |
+| Previous / next script line | PgUp / PgDown |
+| Nudge clip by a frame | Alt+← / Alt+→ |
 | Undo / Redo | Ctrl+Z / Ctrl+Shift+Z |
 | Save / Export | Ctrl+S / Ctrl+E |
 
@@ -139,6 +143,7 @@ Settings: `~/.vox/settings.json`
 |--------|---------|
 | **Import audio** | WAV, FLAC, MP3, OGG, M4A |
 | **Import video** | MP4, MOV, MKV, AVI, WebM |
+| **Import script** | SRT, VTT, CSV, TSV, TXT, XLSX |
 | **Export** | WAV/FLAC 24-bit, MP3. Whole project, loop region, or **one file per marker region**. Loudness targets: EBU R128 −23, ACX audiobook −20 (peaks ≤ −3 dB), podcast −16, streaming −14 LUFS; a transparent peak limiter keeps true peak under the ceiling. Guide/Picture Lock audio is never included |
 
 ---
@@ -180,6 +185,8 @@ Key modules:
 | `app/plugins/host.py` | VST3 hosting (pedalboard): live and export instances, editor |
 | `app/video/proxy.py` | Video proxies (ffmpeg) |
 | `app/lipsync/` | Lip reading (MediaPipe), auto-align (DTW + WSOLA), sync measurement |
+| `app/cues/` | Dubbing script: cue list, subtitle / cue-sheet import, text wipe timing |
+| `app/ui/cue_panel.py`, `app/ui/script_mixin.py` | Script tab and the line-by-line workflow |
 | `app/ui/sync_panel.py`, `app/ui/icons.py` | Sync inspector, vector icon set |
 | `app/ui/export_dialog.py` | Export scope, format, loudness target |
 | `app/legacy/unify/` | Original UnifyAudio core |
@@ -193,4 +200,4 @@ Key modules:
 - **FFmpeg** — [ffmpeg.org](https://ffmpeg.org/)
 - **pedalboard** — Spotify, VST3 hosting (GPLv3)
 - **MediaPipe Face Landmarker** — Google, lip reading (Apache 2.0)
-- **PySide6**, **numpy**, **scipy**, **soundfile**, **pyloudnorm**
+- **PySide6**, **numpy**, **scipy**, **soundfile**, **pyloudnorm**, **openpyxl**

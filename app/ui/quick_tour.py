@@ -1,4 +1,4 @@
-"""First-run quick tour — four screens, no code reading required."""
+"""First-run quick tour — a few screens, no code reading required."""
 from __future__ import annotations
 
 from PySide6 import QtCore, QtWidgets
@@ -44,6 +44,15 @@ PAGES = [
         "4. Check sync: every phrase graded in frames (green ≤ 1)\n"
         "5. Alt+← / Alt+→ nudge a clip by one frame",
     ),
+    (
+        "Script — line by line",
+        "• File → Import Script: subtitles (SRT) or a cue sheet (Excel, CSV)\n"
+        "• Script tab: pick the actor's character, PgUp / PgDown between lines\n"
+        "• Double-click a line = loop and rehearse, Record line = one take\n"
+        "• The text runs over the picture, the wipe follows the original voice\n"
+        "• Takes mark lines as recorded; ✓ approves the one you keep\n"
+        "• ← / → step one frame, Shift+← / → one second",
+    ),
 ]
 
 
@@ -65,7 +74,7 @@ class QuickTour(QtWidgets.QDialog):
         self.body = QtWidgets.QLabel(PAGES[0][1])
         self.body.setWordWrap(True)
         self.body.setStyleSheet(f"color: {palette.TEXT_SECONDARY}; font-size: 12px;")
-        self.dots = QtWidgets.QLabel("● ○ ○ ○")
+        self.dots = QtWidgets.QLabel(" ".join(["●"] + ["○"] * (len(PAGES) - 1)))
         self.dots.setStyleSheet(f"color: {palette.ACCENT_VIOLET};")
         self.dots.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
 
