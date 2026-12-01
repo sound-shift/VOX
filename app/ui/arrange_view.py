@@ -19,6 +19,7 @@ from app.ui.icons import pixmap
 TRACK_HEADER_W = 184
 RULER_H = 34
 LIP_H = 36
+CUE_H = 30
 TRACK_H = 84
 CLIP_LABEL_H = 15
 MIN_PPSS = 2.0
@@ -121,6 +122,8 @@ class ArrangeCanvas(QtWidgets.QWidget):
     takeSelected = QtCore.Signal(int, int)
     volumeChanged = QtCore.Signal(int, float)  # live while dragging
     volumeCommitted = QtCore.Signal(int, float, float)  # track, old dB, new dB (undo step)
+    cueClicked = QtCore.Signal(str)
+    cueActivated = QtCore.Signal(str)
 
     def __init__(self, timeline: Timeline, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -137,6 +140,9 @@ class ArrangeCanvas(QtWidgets.QWidget):
         self._closures: List[float] = []
         self._speaking: Optional[np.ndarray] = None
         self.sync_marks: Dict[int, list] = {}  # clip_id -> [(abs_start, abs_end, grade, offset_ms)]
+        self.cues = None  # CueList of the dubbing script (cue lane)
+        self.cue_filter: Optional[str] = None  # one character highlighted, the others dimmed
+        self.selected_cue: Optional[str] = None
         self._fader_drag = None
         self.setMouseTracking(True)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
@@ -145,8 +151,15 @@ class ArrangeCanvas(QtWidgets.QWidget):
     # ------------------------------------------------------------------ state
     @property
     def top(self) -> int:
-        """y of the first track row (below the ruler and the lip lane)."""
-        return RULER_H + (LIP_H if self._lips_shown() else 0)
+        """y of the first track row (below the ruler, the cue lane and the lip lane)."""
+        return self.lips_y + (LIP_H if self._lips_shown() else 0)
+
+    @property
+    def lips_y(self) -> int:
+        return RULER_H + (CUE_H if self._cues_shown() else 0)
+
+    def _cues_shown(self) -> bool:
+        return bool(self.cues)
 
     def _lips_shown(self) -> bool:
         return self.lips is not None and self.lips_visible
@@ -344,7 +357,9 @@ class ArrangeCanvas(QtWidgets.QWidget):
                 if box.width() > 50:
                     painter.drawText(box.adjusted(8, 2, -4, 0), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop, "● REC")
 
-        # 5) lip lane
+        # 5) cue lane and lip lane
+        if self._cues_shown():
+            self._paint_cues(painter, vis_x0, vis_x1, sec0, sec1)
         if self._lips_shown():
             self._paint_lips(painter, vis_x0, vis_x1, sec0, sec1)
 
@@ -431,10 +446,58 @@ class ArrangeCanvas(QtWidgets.QWidget):
             return f"{m:02d}:{s:02d}:{ff:02d}"
         return f"{m:02d}:{s:02d}"
 
+    # ------------------------------------------------------------------ cues
+    def _paint_cues(self, painter: QtGui.QPainter, vis_x0: int, vis_x1: int, sec0: float, sec1: float) -> None:
+        from app.cues.model import STATUS_APPROVED, STATUS_RECORDED, character_color
+
+        y0 = RULER_H
+        x_a = max(TRACK_HEADER_W, vis_x0)
+        painter.fillRect(QtCore.QRectF(x_a, y0, vis_x1 - x_a, CUE_H), palette.qcolor(palette.BG_DEEP))
+        painter.setFont(QtGui.QFont("Segoe UI", 8))
+        fm = painter.fontMetrics()
+        for cue in self.cues:
+            if cue.end < sec0 - 0.05 or cue.start > sec1 + 0.05:
+                continue
+            x0, x1 = self._x_of(cue.start), self._x_of(cue.end)
+            box = QtCore.QRectF(x0, y0 + 4, max(3.0, x1 - x0 - 1), CUE_H - 8)
+            col = palette.qcolor(character_color(cue.character))
+            dim = self.cue_filter is not None and cue.character != self.cue_filter
+            fill_a = {STATUS_APPROVED: 90, STATUS_RECORDED: 70}.get(cue.status, 28)
+            if dim:
+                fill_a = 14
+            painter.setBrush(QtGui.QColor(col.red(), col.green(), col.blue(), fill_a))
+            if cue.uid == self.selected_cue:
+                painter.setPen(QtGui.QPen(palette.qcolor(palette.BRAND_A), 1.6))
+            else:
+                painter.setPen(QtGui.QPen(QtGui.QColor(col.red(), col.green(), col.blue(), 70 if dim else 190), 1))
+            painter.drawRoundedRect(box, 5, 5)
+            if box.width() > 18:
+                label = (f"{cue.character}: " if cue.character else "") + cue.text
+                tx = box.adjusted(6, 0, -4, 0)
+                if cue.status == STATUS_APPROVED and box.width() > 34:
+                    painter.drawPixmap(QtCore.QPointF(box.right() - 16, box.top() + 4), pixmap("check", palette.SYNC_GOOD, 14))
+                    tx = tx.adjusted(0, 0, -14, 0)
+                painter.setPen(palette.qcolor(palette.TEXT_DIM if dim else palette.TEXT_PRIMARY))
+                painter.drawText(tx, QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
+                                 fm.elidedText(label, QtCore.Qt.TextElideMode.ElideRight, int(tx.width())))
+        painter.setPen(palette.qcolor(palette.BORDER))
+        painter.drawLine(QtCore.QPointF(x_a, y0 + CUE_H - 0.5), QtCore.QPointF(vis_x1, y0 + CUE_H - 0.5))
+
+    def _cue_hit(self, x: float, y: float):
+        if not self._cues_shown() or not (RULER_H <= y < RULER_H + CUE_H):
+            return None
+        sec = self._sec_at_x(x)
+        hit = None
+        for cue in self.cues:
+            if cue.start <= sec <= cue.end:
+                hit = cue
+        return hit
+
     # ------------------------------------------------------------------ lips
     def _paint_lips(self, painter: QtGui.QPainter, vis_x0: int, vis_x1: int, sec0: float, sec1: float) -> None:
         lips = self.lips
-        y0, y1 = RULER_H, RULER_H + LIP_H
+        y0 = self.lips_y
+        y1 = y0 + LIP_H
         x_a = max(TRACK_HEADER_W, vis_x0)
         painter.fillRect(QtCore.QRectF(x_a, y0, vis_x1 - x_a, LIP_H), palette.qcolor(palette.BG_PANEL))
         base = y1 - 5
@@ -493,18 +556,32 @@ class ArrangeCanvas(QtWidgets.QWidget):
         painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Bold))
         painter.drawText(QtCore.QRect(16, 0, TRACK_HEADER_W, RULER_H), QtCore.Qt.AlignmentFlag.AlignVCenter,
                          f"TRACKS · {len(tracks)}")
-        if self._lips_shown():
-            painter.fillRect(0, RULER_H, TRACK_HEADER_W, LIP_H, palette.qcolor(palette.BG_PANEL))
-            painter.drawPixmap(14, RULER_H + 8, pixmap("lips", palette.ACCENT_LIPS, 16))
+        if self._cues_shown():
+            painter.fillRect(0, RULER_H, TRACK_HEADER_W, CUE_H, palette.qcolor(palette.BG_PANEL))
+            painter.drawPixmap(14, RULER_H + 7, pixmap("script", palette.TEXT_SECONDARY, 16))
             painter.setPen(palette.qcolor(palette.TEXT_SECONDARY))
             painter.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.DemiBold))
-            painter.drawText(38, RULER_H + 15, "Lip flaps")
+            st = self.cues.stats()
+            painter.drawText(38, RULER_H + 14, "Script")
+            painter.setPen(palette.qcolor(palette.TEXT_DIM))
+            painter.setFont(QtGui.QFont("Segoe UI", 7))
+            who = f"{self.cue_filter} · " if self.cue_filter else ""
+            painter.drawText(38, RULER_H + 25, f"{who}{st['approved']}/{st['total']} approved")
+            painter.setPen(palette.qcolor(palette.BORDER))
+            painter.drawLine(0, RULER_H + CUE_H - 1, TRACK_HEADER_W, RULER_H + CUE_H - 1)
+        if self._lips_shown():
+            ly = self.lips_y
+            painter.fillRect(0, ly, TRACK_HEADER_W, LIP_H, palette.qcolor(palette.BG_PANEL))
+            painter.drawPixmap(14, ly + 8, pixmap("lips", palette.ACCENT_LIPS, 16))
+            painter.setPen(palette.qcolor(palette.TEXT_SECONDARY))
+            painter.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.DemiBold))
+            painter.drawText(38, ly + 15, "Lip flaps")
             painter.setPen(palette.qcolor(palette.TEXT_DIM))
             painter.setFont(QtGui.QFont("Segoe UI", 7))
             face = float(np.mean(self.lips.face)) * 100 if len(self.lips.face) else 0.0
-            painter.drawText(38, RULER_H + 27, f"face {face:.0f}% · {len(self._closures)} closures")
+            painter.drawText(38, ly + 27, f"face {face:.0f}% · {len(self._closures)} closures")
             painter.setPen(palette.qcolor(palette.BORDER))
-            painter.drawLine(0, RULER_H + LIP_H - 1, TRACK_HEADER_W, RULER_H + LIP_H - 1)
+            painter.drawLine(0, ly + LIP_H - 1, TRACK_HEADER_W, ly + LIP_H - 1)
         any_solo = any(t.solo for t in tracks)
         for idx, track in enumerate(tracks):
             y0 = self._row_y(idx)
@@ -701,6 +778,12 @@ class ArrangeCanvas(QtWidgets.QWidget):
             self.update()
             return
 
+        cue = self._cue_hit(x, y)
+        if cue is not None:
+            self.selected_cue = cue.uid
+            self.cueClicked.emit(cue.uid)
+            self.update()
+            return
         sec = self._sec_at_x(x)
         clip_id, take_id = self._clip_hit(x, y)
         if clip_id is not None and take_id is not None:
@@ -752,6 +835,10 @@ class ArrangeCanvas(QtWidgets.QWidget):
             self.volumeCommitted.emit(track.id, drag[1], track.volume_db)
 
     def mouseDoubleClickEvent(self, event: QtGui.QMouseEvent) -> None:  # noqa: N802
+        cue = self._cue_hit(event.position().x(), event.position().y())
+        if cue is not None:
+            self.cueActivated.emit(cue.uid)
+            return
         hit = self._fader_hit(event.position().x(), event.position().y())
         if hit is None:
             return super().mouseDoubleClickEvent(event)
@@ -795,6 +882,8 @@ class ArrangeView(QtWidgets.QScrollArea):
     takeSelected = QtCore.Signal(int, int)
     volumeChanged = QtCore.Signal(int, float)  # live while dragging
     volumeCommitted = QtCore.Signal(int, float, float)  # track, old dB, new dB (undo step)
+    cueClicked = QtCore.Signal(str)
+    cueActivated = QtCore.Signal(str)
 
     def __init__(self, timeline: Timeline, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
@@ -816,6 +905,8 @@ class ArrangeView(QtWidgets.QScrollArea):
         self.canvas.takeSelected.connect(self.takeSelected.emit)
         self.canvas.volumeChanged.connect(self.volumeChanged.emit)
         self.canvas.volumeCommitted.connect(self.volumeCommitted.emit)
+        self.canvas.cueClicked.connect(self.cueClicked.emit)
+        self.canvas.cueActivated.connect(self.cueActivated.emit)
         # the sticky header column needs a repaint when scrolling horizontally
         self.horizontalScrollBar().valueChanged.connect(lambda _v: self.canvas.update())
 
@@ -867,6 +958,28 @@ class ArrangeView(QtWidgets.QScrollArea):
     def set_fps(self, fps: float) -> None:
         self.canvas.fps = fps if fps and fps > 0 else 25.0
         self.canvas.update()
+
+    def set_cues(self, cues) -> None:
+        self.canvas.cues = cues if cues else None
+        self.canvas._recompute_size()
+        self.canvas.update()
+
+    def set_cue_filter(self, character: Optional[str]) -> None:
+        self.canvas.cue_filter = character
+        self.canvas.update()
+
+    def select_cue(self, uid: Optional[str]) -> None:
+        self.canvas.selected_cue = uid
+        self.canvas.update()
+
+    def reveal(self, start: float, end: float) -> None:
+        """Scroll so that [start, end] is in view."""
+        bar = self.horizontalScrollBar()
+        x0, x1 = int(self.canvas._x_of(start)), int(self.canvas._x_of(end))
+        left = bar.value() + TRACK_HEADER_W
+        right = bar.value() + self.viewport().width() - 30
+        if x0 < left or x1 > right:
+            bar.setValue(max(0, x0 - TRACK_HEADER_W - 80))
 
 
 __all__ = ["ArrangeView", "DEFAULT_PPSS", "column_peaks"]

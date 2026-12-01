@@ -43,6 +43,7 @@ a = Analysis(  # noqa: F821
         "app.dsp.separation", "app.dsp.ml_separation", "pedalboard", "scipy.ndimage", "scipy.signal", "scipy.fft",
         "app.lipsync.mouth", "app.lipsync.align", "app.lipsync.sync",
         "mediapipe.tasks.python.vision.face_landmarker", "PySide6.QtSvg",
+        "app.cues.model", "app.cues.importers", "app.cues.karaoke", "openpyxl",
     ],
     excludes=excludes,
     noarchive=False,

@@ -57,6 +57,12 @@ DEFAULT_HOTKEYS = {
     "punch_record": "P",
     "nudge_left": "Alt+Left",
     "nudge_right": "Alt+Right",
+    "frame_back": "Left",
+    "frame_forward": "Right",
+    "second_back": "Shift+Left",
+    "second_forward": "Shift+Right",
+    "prev_line": "PgUp",
+    "next_line": "PgDown",
 }
 
 

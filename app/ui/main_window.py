@@ -29,15 +29,18 @@ from app.export.audio import AudioExporter, ExportError
 from app.plugins.host import PluginHost, PluginSlot, default_plugin_dirs, find_vst3, pedalboard_available, plugin_names
 from app.project.database import AutosaveManager, ProjectDatabase, audio_dir_for, unused_audio_files
 from app.settings.storage import SettingsStorage
+from app.cues.model import CueList
 from app.timeline.model import TRACK_GUIDE, Clip, Take, Timeline
 from app.timeline.undo import UndoStack
 from app.ui.arrange_view import ArrangeView
+from app.ui.cue_panel import CuePanel
 from app.ui.export_dialog import ExportDialog
 from app.ui.options_dialog import OptionsDialog
 from app.ui.start_screen import recent_projects, remember_project
 from app.ui import palette
 from app.ui.palette import TRACK_COLORS
 from app.ui.process_panel import ProcessPanel
+from app.ui.script_mixin import ScriptMixin
 from app.ui.sync_panel import MODE_SAME, REF_BOTH, REF_LIPS, REF_VOICE, Inspector, SyncPanel
 from app.ui.transport_bar import TransportBar
 from app.ui.video_panel import VideoPanel
@@ -86,7 +89,7 @@ def take_loudness(take: Take, sr: int) -> Optional[float]:
     return take.lufs
 
 
-class MainWindow(QtWidgets.QMainWindow):
+class MainWindow(ScriptMixin, QtWidgets.QMainWindow):
     def __init__(
         self,
         project_path: Optional[Path],
@@ -135,6 +138,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._video_fps = 25.0
         self._streamers = True  # slot uid -> (state, LivePlugin) used only by input monitoring
         self.exporter = AudioExporter()
+        self._init_script()
 
         self._build_ui()
         self._create_menus()
@@ -220,7 +224,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.arrange_view = ArrangeView(self.timeline, self)
         self.process_panel = ProcessPanel(self)
         self.sync_panel = SyncPanel(self)
-        self.inspector = Inspector(self.process_panel, self.sync_panel, self)
+        self.cue_panel = CuePanel(self)
+        self.inspector = Inspector(self.process_panel, self.sync_panel, self, script=self.cue_panel)
         body.addWidget(self.arrange_view, stretch=4)
         body.addWidget(self.inspector, stretch=0)
 
@@ -293,6 +298,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.process_panel.pluginToggled.connect(self.toggle_plugin)
         self.arrange_view.volumeChanged.connect(self._on_volume_changed)
         self.arrange_view.volumeCommitted.connect(self._on_volume_committed)
+        self._wire_script()
 
     def _create_menus(self) -> None:
         bar = self.menuBar()
@@ -307,6 +313,7 @@ class MainWindow(QtWidgets.QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction("Import Audio…", self.import_audio)
         file_menu.addAction("Import Video…", self.import_video)
+        file_menu.addAction("Import Script (subtitles / cue sheet)…", self.import_script)
         file_menu.addAction("Export…", self.export_audio)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
@@ -377,6 +384,12 @@ class MainWindow(QtWidgets.QMainWindow):
             "punch_record": self.punch_record,
             "nudge_left": lambda: self.nudge_clip(-1),
             "nudge_right": lambda: self.nudge_clip(1),
+            "frame_back": lambda: self.step_frames(-1),
+            "frame_forward": lambda: self.step_frames(1),
+            "second_back": lambda: self.step_seconds(-1.0),
+            "second_forward": lambda: self.step_seconds(1.0),
+            "prev_line": lambda: self.step_cue(-1),
+            "next_line": lambda: self.step_cue(1),
         }
         for action_name, handler in mapping.items():
             seq_text = bindings.get(action_name)
@@ -603,6 +616,7 @@ class MainWindow(QtWidgets.QMainWindow):
         shown = max(0.0, pos)
         if self._lips is not None:
             self.video_panel.set_lip(self._lips.value_at(shown))
+        self._update_cue_display(shown)
         self.transport.position = shown
         self.arrange_view.set_playhead(shown, follow=True)
         self.transport_bar.set_time(shown)
@@ -685,6 +699,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.video_panel.seek(seconds)
         if self._lips is not None:
             self.video_panel.set_lip(self._lips.value_at(seconds))
+        self._update_cue_display(seconds)
         self._sync_transport_time()
         if self.engine.is_playing and not self.engine.is_recording:
             loop = self._loop_tuple()
@@ -808,6 +823,7 @@ class MainWindow(QtWidgets.QMainWindow):
         kind = "new take" if len(rec.clip.takes) > 1 else "clip"
         peak = float(np.max(np.abs(data))) if len(data) else 0.0
         clip_warn = " · CLIPPING — lower the mic gain" if peak >= 0.989 else ""
+        self._cues_mark_recorded(result.start_sec, result.start_sec + secs)
         self._set_status(f"Recorded {secs:.1f}s ({kind}){extra}{clip_warn}")
 
     def _commit_cycle(self, track_id: int, result, data: np.ndarray) -> None:
@@ -843,6 +859,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.arrange_view.set_playhead(self.transport.position)
         self._sync_transport_time()
         self._timeline_changed()
+        self._cues_mark_recorded(result.start_sec, result.start_sec + length / sr, takes=len(passes))
         extra = f" \u00b7 {result.overflows} input dropouts!" if result.overflows else ""
         self._set_status(f"Cycle recording: {len(passes)} pass(es) \u2192 takes (click the lanes to choose){extra}")
 
@@ -1481,6 +1498,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _load_timeline(self, db: ProjectDatabase, base_dir: Optional[Path] = None) -> None:
         self.timeline = db.load_timeline(base_dir=base_dir)
         self._rebind_timeline()
+        self._load_cues(db)
         self._restore_video_from_project(db)
         if db.missing_files:
             QtWidgets.QMessageBox.warning(
@@ -1781,6 +1799,7 @@ class MainWindow(QtWidgets.QMainWindow):
         voice = self.timeline.add_track("Dialog" if self.mode == "adr" else "Voice", TRACK_COLORS[0])
         voice.monitor_processed = True
         self._rebind_timeline()
+        self._set_cues(CueList(), dirty=False)
         self.save_project()
         self._set_status("New project")
 
@@ -1846,6 +1865,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.plugins.capture_all(track.plugins)
             self.database.save_timeline(self.timeline, audio_dir_for(self.project_path), collect=collect)
             self._persist_video_path()
+            self._save_cues()
             self.database.save_setting(
                 "session",
                 {"mode": self.mode, "preset": self._current_preset, "panel": self.process_panel.export_state()},

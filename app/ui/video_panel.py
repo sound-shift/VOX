@@ -1,6 +1,8 @@
-"""Picture panel for ADR / dubbing: video with timecode burn-in, REC badge, lip meter and ADR streamers."""
+"""Picture panel for ADR / dubbing: video with timecode burn-in, REC badge, lip meter, ADR streamers
+and the line being dubbed, with a wipe that shows where in the line the actor should be."""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Optional
 
@@ -25,6 +27,8 @@ class _Overlay(QtWidgets.QGraphicsObject):
         self.lip: Optional[float] = None
         self.streamer_target: Optional[float] = None
         self.show_tc = True
+        # the line on screen: dict(text, character, color, fraction (None = coming up), countdown)
+        self.cue: Optional[dict] = None
         self.setZValue(10)
 
     def boundingRect(self) -> QtCore.QRectF:  # noqa: N802
@@ -65,6 +69,8 @@ class _Overlay(QtWidgets.QGraphicsObject):
             p.setPen(QtGui.QColor("#ffffff"))
             p.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.Black))
             p.drawText(box.adjusted(18, 0, 0, 0), QtCore.Qt.AlignmentFlag.AlignCenter, "REC")
+        if self.cue is not None:
+            self._paint_cue(p, r)
         if self.lip is not None:
             # lip meter: how open the on-screen mouth is right now
             bw = min(180.0, r.width() * 0.3)
@@ -77,6 +83,88 @@ class _Overlay(QtWidgets.QGraphicsObject):
             p.drawRoundedRect(track, 4, 4)
             p.setBrush(palette.qcolor(palette.ACCENT_LIPS))
             p.drawRoundedRect(QtCore.QRectF(track.left(), track.top(), track.width() * max(0.02, min(1.0, self.lip)), track.height()), 4, 4)
+
+
+    def _paint_cue(self, p: QtGui.QPainter, r: QtCore.QRectF) -> None:
+        from app.cues.karaoke import chars_spoken
+
+        cue = self.cue
+        text = cue.get("text") or ""
+        if not text:
+            return
+        upcoming = cue.get("fraction") is None
+        font = QtGui.QFont("Segoe UI")
+        font.setPixelSize(int(max(13, min(30, r.height() / 17))))
+        font.setWeight(QtGui.QFont.Weight.DemiBold)
+        max_w = r.width() * 0.84
+        layout = QtGui.QTextLayout(text, font)
+        opt = QtGui.QTextOption()
+        opt.setWrapMode(QtGui.QTextOption.WrapMode.WordWrap)
+        opt.setAlignment(QtCore.Qt.AlignmentFlag.AlignHCenter)
+        layout.setTextOption(opt)
+        layout.beginLayout()
+        lines, y = [], 0.0
+        while len(lines) < 3:
+            line = layout.createLine()
+            if not line.isValid():
+                break
+            line.setLineWidth(max_w)
+            line.setPosition(QtCore.QPointF(0, y))
+            y += line.height()
+            lines.append(line)
+        layout.endLayout()
+        if not lines:
+            return
+        text_w = max(ln.naturalTextWidth() for ln in lines)
+        name = (cue.get("character") or "").upper()
+        name_font = QtGui.QFont("Segoe UI")
+        name_font.setPixelSize(int(max(10, font.pixelSize() * 0.55)))
+        name_font.setWeight(QtGui.QFont.Weight.Black)
+        name_font.setLetterSpacing(QtGui.QFont.SpacingType.AbsoluteSpacing, 1.2)
+        name_h = (QtGui.QFontMetricsF(name_font).height() + 4) if (name or upcoming) else 0
+        pad = max(10.0, font.pixelSize() * 0.55)
+        box_w = min(r.width() - 20, text_w + pad * 2 + 8)
+        box_h = y + name_h + pad * 1.4
+        bottom = r.bottom() - (40 if self.lip is not None else 14)
+        box = QtCore.QRectF(r.center().x() - box_w / 2, bottom - box_h, box_w, box_h)
+        color = QtGui.QColor(cue.get("color") or "#ffffff")
+
+        p.setPen(QtCore.Qt.PenStyle.NoPen)
+        p.setBrush(QtGui.QColor(8, 10, 14, 150 if upcoming else 185))
+        p.drawRoundedRect(box, 10, 10)
+        p.setBrush(color)
+        p.drawRoundedRect(QtCore.QRectF(box.left() + 5, box.top() + 9, 3, box.height() - 18), 1.5, 1.5)
+
+        ty = box.top() + pad * 0.7
+        if name_h:
+            p.setFont(name_font)
+            label = name
+            if upcoming and cue.get("countdown") is not None:
+                label = (name + "   " if name else "") + f"IN {cue['countdown']:.1f} s"
+            p.setPen(color if not upcoming else QtGui.QColor(255, 255, 255, 150))
+            p.drawText(QtCore.QRectF(box.left() + pad, ty - 2, box.width() - pad * 2, name_h),
+                       QtCore.Qt.AlignmentFlag.AlignHCenter | QtCore.Qt.AlignmentFlag.AlignTop, label)
+            ty += name_h
+        origin = QtCore.QPointF(r.center().x() - max_w / 2, ty)
+        p.setPen(QtGui.QColor(255, 255, 255, 140 if upcoming else 235))
+        layout.draw(p, origin)
+        frac = cue.get("fraction")
+        if frac:
+            k = chars_spoken(text, frac)
+            p.save()
+            p.setPen(palette.qcolor(palette.BRAND_A))
+            for ln in lines:
+                start, end = ln.textStart(), ln.textStart() + ln.textLength()
+                if k <= start:
+                    break
+                xr = ln.cursorToX(min(k, end))
+                x_end = xr[0] if isinstance(xr, tuple) else xr
+                x_beg = ln.cursorToX(start)
+                x_beg = x_beg[0] if isinstance(x_beg, tuple) else x_beg
+                clip = QtCore.QRectF(origin.x() + x_beg, origin.y() + ln.y(), max(0.0, x_end - x_beg), ln.height())
+                p.setClipRect(clip)
+                layout.draw(p, origin)
+            p.restore()
 
 
 class _View(QtWidgets.QGraphicsView):
@@ -250,7 +338,8 @@ class VideoPanel(QtWidgets.QFrame):
 
     def seek(self, seconds: float) -> None:
         if self._player is not None:
-            self._player.setPosition(int(max(0.0, seconds) * 1000))
+            # round up: a frame at 41.7 ms (23.976 fps) must not show the frame before it
+            self._player.setPosition(int(math.ceil(max(0.0, seconds) * 1000 - 1e-6)))
         self.set_time_label(seconds)
 
     def position_sec(self) -> float:
@@ -278,6 +367,15 @@ class VideoPanel(QtWidgets.QFrame):
     def set_lip(self, value: Optional[float]) -> None:
         self.overlay.lip = value
         self.overlay.update()
+
+    def set_cue(self, cue: Optional[dict]) -> None:
+        """The line shown over the picture (see _Overlay.cue); None hides it."""
+        if cue != self.overlay.cue:
+            self.overlay.cue = cue
+            self.overlay.update()
+
+    def streamer_target(self) -> Optional[float]:
+        return self.overlay.streamer_target
 
     def set_streamer(self, target_sec: Optional[float]) -> None:
         """Show a streamer that ends (with a flash) exactly at *target_sec*; None = off."""

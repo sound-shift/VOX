@@ -224,9 +224,10 @@ class SyncPanel(QtWidgets.QWidget):
 
 
 class Inspector(QtWidgets.QTabWidget):
-    """Right-hand inspector: Sound (channel strip + inserts) and Sync."""
+    """Right-hand inspector: Sound (channel strip + inserts), Sync and Script (cue list)."""
 
-    def __init__(self, sound: QtWidgets.QWidget, sync: SyncPanel, parent: QtWidgets.QWidget | None = None) -> None:
+    def __init__(self, sound: QtWidgets.QWidget, sync: SyncPanel, parent: QtWidgets.QWidget | None = None,
+                 script: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumWidth(300)
         self.setMaximumWidth(380)
@@ -234,6 +235,8 @@ class Inspector(QtWidgets.QTabWidget):
         self.setStyleSheet(f"QTabWidget {{ background: {palette.BG_PANEL}; border-left: 1px solid {palette.BORDER}; }}")
         self.addTab(sound, icon("sliders", palette.TEXT_SECONDARY, 16), "Sound")
         self.addTab(sync, icon("lips", palette.TEXT_SECONDARY, 16), "Sync")
+        if script is not None:
+            self.addTab(script, icon("script", palette.TEXT_SECONDARY, 16), "Script")
 
 
 __all__ = ["SyncPanel", "Inspector", "MODE_SAME", "MODE_OTHER", "REF_VOICE", "REF_LIPS", "REF_BOTH"]
