@@ -135,7 +135,7 @@ class ScriptImportDialog(QtWidgets.QDialog):
             raw = self._raw_cues()
         except ValueError:
             return
-        off = importers.suggest_offset(raw, self.video_duration)
+        off = importers.suggest_offset(raw, self.video_duration, self._fps())
         self.edit_offset.setText(format_timecode(off, self._fps()))
         if off:
             self.lbl_offset_hint.setText(
@@ -184,6 +184,9 @@ class ScriptImportDialog(QtWidgets.QDialog):
 
     def fps(self) -> float:
         return self._fps()
+
+    def offset(self) -> float:
+        return parse_timecode(self.edit_offset.text(), self._fps()) or 0.0
 
 
 __all__ = ["ScriptImportDialog"]

@@ -98,9 +98,10 @@ class ScriptMixin:
         if dlg.exec() != QtWidgets.QDialog.DialogCode.Accepted:
             return
         if dlg.replace or not self.cues:
-            new = CueList(dlg.result_cues, fps=dlg.fps(), source=str(path))
+            new = CueList(dlg.result_cues, fps=dlg.fps(), source=str(path), tc_start=dlg.offset())
         else:
-            new = CueList(list(self.cues.cues) + dlg.result_cues, fps=self.cues.fps, source=self.cues.source)
+            new = CueList(list(self.cues.cues) + dlg.result_cues, fps=self.cues.fps, source=self.cues.source,
+                          tc_start=self.cues.tc_start)
         self._set_cues(new)
         self.inspector.setCurrentWidget(self.cue_panel)
         chars = len(new.characters())

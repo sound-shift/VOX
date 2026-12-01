@@ -8,3 +8,4 @@ sounddevice>=0.4.6
 pedalboard>=0.9
 mediapipe>=1.2
 openpyxl>=3.1
+pyaaf2>=1.7

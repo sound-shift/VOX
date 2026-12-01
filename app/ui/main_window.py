@@ -34,6 +34,7 @@ from app.timeline.model import TRACK_GUIDE, Clip, Take, Timeline
 from app.timeline.undo import UndoStack
 from app.ui.arrange_view import ArrangeView
 from app.ui.cue_panel import CuePanel
+from app.ui.delivery_mixin import DeliveryMixin
 from app.ui.export_dialog import ExportDialog
 from app.ui.options_dialog import OptionsDialog
 from app.ui.start_screen import recent_projects, remember_project
@@ -89,7 +90,7 @@ def take_loudness(take: Take, sr: int) -> Optional[float]:
     return take.lufs
 
 
-class MainWindow(ScriptMixin, QtWidgets.QMainWindow):
+class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
     def __init__(
         self,
         project_path: Optional[Path],
@@ -315,6 +316,7 @@ class MainWindow(ScriptMixin, QtWidgets.QMainWindow):
         file_menu.addAction("Import Video…", self.import_video)
         file_menu.addAction("Import Script (subtitles / cue sheet)…", self.import_script)
         file_menu.addAction("Export…", self.export_audio)
+        file_menu.addAction("Deliver to the Mix (BWF + AAF / EDL)…", self.export_for_mix)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
 

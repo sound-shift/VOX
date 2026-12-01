@@ -294,7 +294,7 @@ def cues_from_table(table: ScriptTable, fps: float = 25.0) -> List[Cue]:
     return raw
 
 
-def suggest_offset(cues: List[Cue], video_duration: Optional[float]) -> float:
+def suggest_offset(cues: List[Cue], video_duration: Optional[float], fps: float = 25.0) -> float:
     """Scripts often run on the programme clock (01:00:00:00 or 10:00:00:00) while the picture file
     starts at zero. Return the whole hours to subtract, or 0."""
     if not cues:
@@ -302,7 +302,9 @@ def suggest_offset(cues: List[Cue], video_duration: Optional[float]) -> float:
     first = min(c.start for c in cues)
     if first < 3600:
         return 0.0
-    hours = float(int(first // 3600) * 3600)
+    fps_i = max(1, int(round(fps)))
+    # whole timecode hours (at 23.976 one timecode hour is 3603.6 real seconds)
+    hours = int(round(first * fps) // (fps_i * 3600)) * 3600 * fps_i / float(fps)
     if video_duration is None or first > video_duration:
         return hours
     return 0.0
@@ -327,10 +329,10 @@ def load_cue_list(path: Path, fps: float = 25.0, offset: Optional[float] = None,
     """One-call import with automatic guesses (used by tests and drag-and-drop)."""
     table = read_script(path)
     cues = cues_from_table(table, fps)
-    off = suggest_offset(cues, video_duration) if offset is None else offset
+    off = suggest_offset(cues, video_duration, fps) if offset is None else offset
     apply_offset(cues, off)
     number_cues(cues)
-    return CueList(cues, fps=fps, source=str(path))
+    return CueList(cues, fps=fps, source=str(path), tc_start=off)
 
 
 def export_report(cues: CueList, path: Path) -> None:

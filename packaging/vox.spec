@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent  # noqa: F821  (SPECPATH is provided by PyInstaller)
 
@@ -44,6 +44,7 @@ a = Analysis(  # noqa: F821
         "app.lipsync.mouth", "app.lipsync.align", "app.lipsync.sync",
         "mediapipe.tasks.python.vision.face_landmarker", "PySide6.QtSvg",
         "app.cues.model", "app.cues.importers", "app.cues.karaoke", "openpyxl",
+        "app.export.bwf", "app.export.delivery", *collect_submodules("aaf2"),
     ],
     excludes=excludes,
     noarchive=False,

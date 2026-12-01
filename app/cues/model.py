@@ -50,7 +50,8 @@ def parse_timecode(text, fps: float = 25.0) -> Optional[float]:
         fps_i = max(1, int(round(fps)))
         if ff >= fps_i:  # frames out of range: probably not a frame count
             return None
-        return hh * 3600 + mm * 60 + ss + ff / float(fps)
+        # timecode counts whole frames at the nominal rate (24 for 23.976): real time = frame count / fps
+        return ((hh * 3600 + mm * 60 + ss) * fps_i + ff) / float(fps)
     m = _TC_MS.match(s)
     if m:
         hh = int(m.group(1) or 0)
@@ -125,10 +126,11 @@ def estimate_end(start: float, text: str, next_start: Optional[float]) -> float:
 
 
 class CueList:
-    def __init__(self, cues: Iterable[Cue] = (), fps: float = 25.0, source: str = "") -> None:
+    def __init__(self, cues: Iterable[Cue] = (), fps: float = 25.0, source: str = "", tc_start: float = 0.0) -> None:
         self.cues: List[Cue] = sorted(cues, key=lambda c: (c.start, c.end))
         self.fps = fps
         self.source = source
+        self.tc_start = tc_start  # programme start subtracted on import (e.g. 10:00:00:00), seconds
 
     def __len__(self) -> int:
         return len(self.cues)
@@ -209,14 +211,16 @@ class CueList:
         return cue
 
     def to_json(self) -> dict:
-        return {"fps": self.fps, "source": self.source, "items": [c.to_json() for c in self.cues]}
+        return {"fps": self.fps, "source": self.source, "tc_start": self.tc_start,
+                "items": [c.to_json() for c in self.cues]}
 
     @classmethod
     def from_json(cls, d) -> "CueList":
         if not isinstance(d, dict):
             return cls()
         items = [Cue.from_json(x) for x in d.get("items", []) if isinstance(x, dict)]
-        return cls(items, fps=float(d.get("fps", 25.0) or 25.0), source=str(d.get("source", "") or ""))
+        return cls(items, fps=float(d.get("fps", 25.0) or 25.0), source=str(d.get("source", "") or ""),
+                   tc_start=float(d.get("tc_start", 0.0) or 0.0))
 
 
 __all__ = [
