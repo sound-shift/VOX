@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6 import QtCore, QtWidgets
 
 from app.settings.storage import DEFAULT_HOTKEYS, SettingsStorage
+from app.ui.theme import tidy_form
 
 DEFAULT_LABEL = "(system default)"
 
@@ -34,6 +35,7 @@ class OptionsDialog(QtWidgets.QDialog):
         self.spin_slots.setValue(int(self.settings.get_option("autosave", "slots", 5)))
         autosave_layout.addRow("Autosave interval", self.spin_interval)
         autosave_layout.addRow("Autosave slots", self.spin_slots)
+        tidy_form(autosave_layout)
         tabs.addTab(autosave_tab, "Autosave")
 
         hotkeys_tab = QtWidgets.QWidget()
@@ -46,6 +48,7 @@ class OptionsDialog(QtWidgets.QDialog):
             edit = QtWidgets.QLineEdit(bindings.get(action, default))
             hotkeys_layout.addRow(action.replace("_", " ").title(), edit)
             self._hotkey_edits[action] = edit
+        tidy_form(hotkeys_layout)
         hotkeys_scroll.setWidget(hotkeys_tab)
         tabs.addTab(hotkeys_scroll, "Hotkeys")
 
@@ -137,6 +140,7 @@ class OptionsDialog(QtWidgets.QDialog):
         asio_hint.setWordWrap(True)
         asio_hint.setStyleSheet("color: #8a8f98; font-size: 10px;")
         form.addRow(asio_hint)
+        tidy_form(form)
         return tab
 
     def _build_media_tab(self) -> QtWidgets.QWidget:
@@ -165,6 +169,7 @@ class OptionsDialog(QtWidgets.QDialog):
         self.combo_proxy.setCurrentIndex(max(0, idx))
         form.addRow(self.chk_proxy)
         form.addRow("Proxy size", self.combo_proxy)
+        tidy_form(form)
         return tab
 
     def _fill_devices(self) -> None:

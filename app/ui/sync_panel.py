@@ -7,6 +7,7 @@ from PySide6 import QtCore, QtWidgets
 
 from app.ui import palette
 from app.ui.icons import icon, pixmap
+from app.ui.theme import tidy_form
 
 MODE_SAME = "same"  # ADR: same words as the guide -> word-by-word alignment
 MODE_OTHER = "other"  # translation: fit phrases to lips / original phrasing
@@ -115,7 +116,7 @@ class SyncPanel(QtWidgets.QWidget):
         srow.addWidget(self.slider_strength, 1)
         srow.addWidget(self.lbl_strength)
         form.addRow("Strength", srow)
-        c.addLayout(form)
+        c.addLayout(tidy_form(form))
         self.btn_align = QtWidgets.QPushButton("Align clip at playhead")
         self.btn_align.setObjectName("primaryBtn")
         self.btn_align.setIcon(icon("align", "#ffffff", 16))

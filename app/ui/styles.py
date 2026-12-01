@@ -18,6 +18,15 @@ from app.ui.palette import (
     TEXT_SECONDARY,
 )
 
+from pathlib import Path
+
+_ASSETS = (Path(__file__).resolve().parent / "assets").as_posix()
+
+
+def _asset(name: str) -> str:
+    return f"url({_ASSETS}/{name})"
+
+
 APP_STYLESHEET = f"""
 * {{
     outline: none;
@@ -57,12 +66,41 @@ QMenu {{
     padding: 6px;
 }}
 QMenu::item {{
-    padding: 7px 26px 7px 14px;
+    /* the left padding always leaves room for a check mark, so every menu lines up the same */
+    padding: 7px 30px 7px 32px;
     border-radius: 6px;
+    background: transparent;
+}}
+QMenu[checks="true"]::item {{
+    padding-left: 18px;
 }}
 QMenu::item:selected {{
     background: {ACCENT_ORANGE};
     color: #140904;
+}}
+QMenu::item:disabled {{
+    color: {TEXT_DIM};
+    background: transparent;
+}}
+QMenu::indicator {{
+    width: 14px;
+    height: 14px;
+    left: 10px;
+}}
+QMenu::indicator:checked {{
+    image: {_asset("check.svg")};
+}}
+QMenu::indicator:checked:selected {{
+    image: {_asset("check_white.svg")};
+}}
+QMenu::icon {{
+    left: 10px;
+}}
+QMenu::right-arrow {{
+    image: {_asset("chevron_right.svg")};
+    width: 10px;
+    height: 10px;
+    right: 10px;
 }}
 QMenu::separator {{
     height: 1px;
@@ -119,9 +157,27 @@ QComboBox:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
 QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {{
     border-color: {ACCENT_ORANGE};
 }}
+QComboBox {{
+    combobox-popup: 0;
+    padding-right: 28px;
+}}
 QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
     border: none;
-    width: 22px;
+    width: 26px;
+}}
+QComboBox::down-arrow {{
+    image: {_asset("chevron_down.svg")};
+    width: 11px;
+    height: 11px;
+}}
+QComboBox::down-arrow:disabled, QSpinBox::up-arrow:disabled, QSpinBox::down-arrow:disabled {{
+    image: none;
+}}
+QComboBoxPrivateContainer {{
+    background: transparent;
+    border: none;
 }}
 QComboBox QAbstractItemView {{
     background: {BG_PANEL};
@@ -129,8 +185,52 @@ QComboBox QAbstractItemView {{
     border: 1px solid {BORDER_LIGHT};
     border-radius: 8px;
     padding: 4px;
+    outline: none;
     selection-background-color: {BG_HOVER};
     selection-color: {TEXT_PRIMARY};
+}}
+QComboBox QAbstractItemView::item {{
+    min-height: 26px;
+    padding: 0 10px;
+    border-radius: 6px;
+}}
+QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover {{
+    background: {ACCENT_ORANGE};
+    color: #140904;
+}}
+QSpinBox, QDoubleSpinBox {{
+    padding-right: 24px;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    width: 22px;
+    border: none;
+    background: transparent;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-position: top right;
+    margin-top: 3px;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-position: bottom right;
+    margin-bottom: 3px;
+}}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+    background: {BG_HOVER};
+    border-radius: 4px;
+}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: {_asset("chevron_up.svg")};
+    width: 9px;
+    height: 9px;
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: {_asset("chevron_down.svg")};
+    width: 9px;
+    height: 9px;
+}}
+QCheckBox::indicator:checked {{
+    image: {_asset("check_white.svg")};
 }}
 QPushButton, QToolButton {{
     background: {BG_RAISED};

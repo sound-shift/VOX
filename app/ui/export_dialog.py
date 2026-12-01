@@ -8,6 +8,7 @@ from typing import List, Optional, Tuple
 from PySide6 import QtWidgets
 
 from app.ui.start_screen import safe_name
+from app.ui.theme import tidy_form
 
 LOUDNESS_TARGETS = [
     ("Broadcast / EBU R128 (−23 LUFS)", -23.0),
@@ -81,6 +82,8 @@ class ExportDialog(QtWidgets.QDialog):
         self.rb_markers.setEnabled(bool(self.regions))
         (self.rb_loop if loop else self.rb_project).setChecked(True)
         scope_box = QtWidgets.QVBoxLayout()
+        scope_box.setContentsMargins(0, 7, 0, 4)
+        scope_box.setSpacing(8)
         for rb in (self.rb_project, self.rb_loop, self.rb_markers):
             scope_box.addWidget(rb)
         form.addRow("Export", scope_box)
@@ -118,6 +121,7 @@ class ExportDialog(QtWidgets.QDialog):
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+        tidy_form(form)
 
         for w in (self.rb_project, self.rb_loop, self.rb_markers):
             w.toggled.connect(self._update_note)

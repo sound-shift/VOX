@@ -144,7 +144,7 @@ class EqPreview(QtWidgets.QWidget):
     def paintEvent(self, e: QtGui.QPaintEvent):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        r = self.rect().adjusted(10, 8, -10, -8)
+        r = self.rect().adjusted(10, 8, -10, -24)  # bottom strip holds the frequency labels
         p.setPen(QtCore.Qt.NoPen); p.setBrush(QtGui.QColor("#0b0d12"))
         p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
 
@@ -174,5 +174,8 @@ class EqPreview(QtWidgets.QWidget):
 
         p.setPen(QtGui.QPen(QtGui.QColor("#9aa3b2")))
         p.drawText(r.adjusted(6, 6, -6, -6), QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft, f"Match weight: {int(round(self._weight * 100))}%")
-        p.drawText(r.left(), r.bottom() + 14, "20 Hz"); p.drawText(r.right() - 40, r.bottom() + 14, "20 kHz")
+        p.setPen(QtGui.QPen(QtGui.QColor("#5b6475")))
+        axis = QtCore.QRect(r.left(), r.bottom() + 4, r.width(), 16)
+        p.drawText(axis, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, "20 Hz")
+        p.drawText(axis, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, "20 kHz")
         p.end()

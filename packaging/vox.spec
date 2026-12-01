@@ -18,6 +18,7 @@ binaries += collect_dynamic_libs("mediapipe")  # lip reading (tasks C API)
 
 datas = [
     (str(ROOT / "app" / "ui" / "vox.png"), "app/ui"),
+    (str(ROOT / "app" / "ui" / "assets"), "app/ui/assets"),  # stylesheet arrows and check marks
     (str(ROOT / "app" / "lipsync" / "models" / "face_landmarker.task"), "app/lipsync/models"),
 ]
 datas += collect_data_files("_sounddevice_data")

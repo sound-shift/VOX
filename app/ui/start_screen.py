@@ -13,6 +13,7 @@ from app.dsp.presets import PRESETS
 from app.dsp.workflows import WORKFLOWS
 from app.ui import palette
 from app.ui.icons import icon, pixmap
+from app.ui.theme import tidy_form
 
 RECENT_MAX = 12
 
@@ -215,7 +216,7 @@ class StartScreen(QtWidgets.QDialog):
         for key, preset in PRESETS.items():
             self.preset_combo.addItem(preset.name, userData=key)
         form.addRow("Voice preset", self.preset_combo)
-        right.addLayout(form)
+        right.addLayout(tidy_form(form))
         self.hint = QtWidgets.QLabel("")
         self.hint.setWordWrap(True)
         self.hint.setStyleSheet(f"color: {palette.TEXT_SECONDARY}; font-size: 11px;")
