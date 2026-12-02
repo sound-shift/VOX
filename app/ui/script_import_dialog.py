@@ -10,6 +10,7 @@ from app.cues import importers
 from app.cues.model import Cue, format_timecode, parse_timecode
 from app.ui import palette
 from app.ui.theme import tidy_form
+from app.i18n import tr
 
 FPS_CHOICES = (23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0)
 
@@ -18,7 +19,7 @@ class ScriptImportDialog(QtWidgets.QDialog):
     def __init__(self, path: Path, table: importers.ScriptTable, fps: float, video_duration: Optional[float],
                  has_existing: bool, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Import script — {path.name}")
+        self.setWindowTitle(tr("Import script — {name}", name=path.name))
         self.resize(820, 600)
         self.path = path
         self.table = table
@@ -29,14 +30,14 @@ class ScriptImportDialog(QtWidgets.QDialog):
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setSpacing(10)
-        kind = "Subtitles" if table.kind == "subtitles" else f"Cue sheet · {len(table.rows)} rows · {table.n_cols} columns"
-        head = QtWidgets.QLabel(f"<b>{path.name}</b> &nbsp; <span style='color:{palette.TEXT_DIM}'>{kind}</span>")
+        kind = tr("Subtitles") if table.kind == "subtitles" else tr("Cue sheet · {rows} rows · {cols} columns", rows=len(table.rows), cols=table.n_cols)
+        head = QtWidgets.QLabel(tr("<b>{name}</b> &nbsp; <span style='color:{TEXT_DIM}'>{kind}</span>", name=path.name, TEXT_DIM=palette.TEXT_DIM, kind=kind))
         lay.addWidget(head)
 
         top = QtWidgets.QHBoxLayout()
         top.setSpacing(16)
         # columns (cue sheets only)
-        self.col_box = QtWidgets.QGroupBox("Columns")
+        self.col_box = QtWidgets.QGroupBox(tr("Columns"))
         cform = QtWidgets.QFormLayout(self.col_box)
         self.col_combos = {}
         header = table.rows[0] if table.rows else []
@@ -46,13 +47,13 @@ class ScriptImportDialog(QtWidgets.QDialog):
             for i in range(table.n_cols):
                 name = str(header[i]).strip() if table.has_header and i < len(header) else ""
                 sample = "" if table.has_header else (str(header[i])[:18] if i < len(header) else "")
-                label = f"{i + 1}: {name}" if name else f"Column {i + 1}" + (f"  ({sample})" if sample else "")
+                label = f"{i + 1}: {name}" if name else tr("Column {n}", n=i + 1) + (f"  ({sample})" if sample else "")
                 cb.addItem(label, i)
             cb.setCurrentIndex(max(0, cb.findData(table.mapping.get(fld))))
             cb.currentIndexChanged.connect(self._update)
             self.col_combos[fld] = cb
             cform.addRow(importers.FIELD_LABELS[fld], cb)
-        self.chk_header = QtWidgets.QCheckBox("First row is a header")
+        self.chk_header = QtWidgets.QCheckBox(tr("First row is a header"))
         self.chk_header.setChecked(table.has_header)
         self.chk_header.toggled.connect(self._update)
         cform.addRow(self.chk_header)
@@ -61,28 +62,28 @@ class ScriptImportDialog(QtWidgets.QDialog):
         top.addWidget(self.col_box, 1)
 
         # timing
-        tbox = QtWidgets.QGroupBox("Timing")
+        tbox = QtWidgets.QGroupBox(tr("Timing"))
         tform = QtWidgets.QFormLayout(tbox)
         self.combo_fps = QtWidgets.QComboBox()
         for f in FPS_CHOICES:
-            self.combo_fps.addItem(f"{f:g} fps", f)
+            self.combo_fps.addItem(tr("{f:g} fps", f=f), f)
         best = min(range(len(FPS_CHOICES)), key=lambda i: abs(FPS_CHOICES[i] - fps))
         self.combo_fps.setCurrentIndex(best)
         self.combo_fps.currentIndexChanged.connect(self._update)
         self.edit_offset = QtWidgets.QLineEdit("00:00:00:00")
-        self.edit_offset.setToolTip("Scripts often count from the programme start (01:00:00:00 or 10:00:00:00)\n"
-                                    "while the video file starts at zero: this much is subtracted from every line.")
+        self.edit_offset.setToolTip(tr("Scripts often count from the programme start (01:00:00:00 or 10:00:00:00)\n"
+                                    "while the video file starts at zero: this much is subtracted from every line."))
         self.edit_offset.textEdited.connect(self._offset_edited)
         self.edit_offset.editingFinished.connect(self._update)
-        tform.addRow("Frame rate", self.combo_fps)
-        tform.addRow("Programme start", self.edit_offset)
+        tform.addRow(tr("Frame rate"), self.combo_fps)
+        tform.addRow(tr("Programme start"), self.edit_offset)
         self.lbl_offset_hint = QtWidgets.QLabel("")
         self.lbl_offset_hint.setObjectName("hint")
         self.lbl_offset_hint.setWordWrap(True)
         tform.addRow(self.lbl_offset_hint)
         if has_existing:
-            self.rb_replace = QtWidgets.QRadioButton("Replace the current script")
-            self.rb_add = QtWidgets.QRadioButton("Add to it")
+            self.rb_replace = QtWidgets.QRadioButton(tr("Replace the current script"))
+            self.rb_add = QtWidgets.QRadioButton(tr("Add to it"))
             self.rb_replace.setChecked(True)
             tform.addRow(self.rb_replace)
             tform.addRow(self.rb_add)
@@ -93,7 +94,7 @@ class ScriptImportDialog(QtWidgets.QDialog):
         lay.addLayout(top)
 
         self.preview = QtWidgets.QTableWidget(0, 5)
-        self.preview.setHorizontalHeaderLabels(["#", "TC in", "TC out", "Character", "Line"])
+        self.preview.setHorizontalHeaderLabels(["#", tr("TC in"), tr("TC out"), tr("Character"), tr("Line")])
         self.preview.verticalHeader().setVisible(False)
         self.preview.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.preview.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.NoSelection)
@@ -109,7 +110,7 @@ class ScriptImportDialog(QtWidgets.QDialog):
         lay.addWidget(self.lbl_status)
 
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        self.btn_ok = buttons.addButton("Import", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
+        self.btn_ok = buttons.addButton(tr("Import"), QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole)
         self.btn_ok.setObjectName("primaryBtn")
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
@@ -139,8 +140,7 @@ class ScriptImportDialog(QtWidgets.QDialog):
         self.edit_offset.setText(format_timecode(off, self._fps()))
         if off:
             self.lbl_offset_hint.setText(
-                f"The script starts at {format_timecode(min(c.start for c in raw), self._fps())}, "
-                "after the end of the picture: the programme start is subtracted."
+                tr("The script starts at {v1}, after the end of the picture: the programme start is subtracted.", v1=format_timecode(min(c.start for c in raw), self._fps()))
             )
 
     def _update(self) -> None:
@@ -167,13 +167,13 @@ class ScriptImportDialog(QtWidgets.QDialog):
         else:
             chars = len({c.character for c in cues if c.character})
             late = sum(1 for c in cues if self.video_duration and c.start > self.video_duration)
-            msg = f"{len(cues)} lines · {chars} characters"
+            msg = tr("{n} lines · {chars} characters", n=len(cues), chars=chars)
             if late:
-                msg += f" · {late} start after the end of the picture — check the programme start"
+                msg += tr(" · {n} start after the end of the picture — check the programme start", n=late)
             self.lbl_status.setText(msg)
             self.lbl_status.setStyleSheet(f"color: {palette.SYNC_CLOSE if late else palette.TEXT_SECONDARY};")
         self.btn_ok.setEnabled(bool(cues))
-        self.btn_ok.setText(f"Import {len(cues)} lines" if cues else "Import")
+        self.btn_ok.setText(tr("Import {v1} lines", v1=len(cues)) if cues else tr("Import"))
 
     def _accept(self) -> None:
         self._update()

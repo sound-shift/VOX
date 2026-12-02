@@ -14,6 +14,7 @@ from app.dsp.workflows import WORKFLOWS
 from app.ui import palette
 from app.ui.icons import icon, pixmap
 from app.ui.theme import tidy_form
+from app.i18n import tr
 
 RECENT_MAX = 12
 
@@ -60,9 +61,9 @@ class _Hero(QtWidgets.QWidget):
     """Left brand panel: gradient, logo, tagline, what VOX does."""
 
     FEATURES = (
-        ("film", "Dub to picture", "streamers, timecode, cycle recording"),
-        ("lips", "Lip sync", "reads the lips, aligns takes, checks every phrase"),
-        ("wand", "Clean voice live", "denoise, de-reverb, EQ and loudness as you listen"),
+        ("film", tr("Dub to picture"), tr("streamers, timecode, cycle recording")),
+        ("lips", tr("Lip sync"), tr("reads the lips, aligns takes, checks every phrase")),
+        ("wand", tr("Clean voice live"), tr("denoise, de-reverb, EQ and loudness as you listen")),
     )
 
     def __init__(self, parent=None) -> None:
@@ -94,11 +95,11 @@ class _Hero(QtWidgets.QWidget):
             p.drawPixmap(QtCore.QRectF(32, 40, 52, 52), QtGui.QPixmap(str(icon_path)), QtCore.QRectF(0, 0, 256, 256))
         p.setPen(QtGui.QColor("#ffffff"))
         p.setFont(QtGui.QFont("Segoe UI", 30, QtGui.QFont.Weight.Black))
-        p.drawText(QtCore.QPointF(96, 82), "VOX")
+        p.drawText(QtCore.QPointF(96, 82), tr("VOX"))
         p.setPen(QtGui.QColor(255, 255, 255, 170))
         p.setFont(QtGui.QFont("Segoe UI", 10))
         p.drawText(QtCore.QRectF(32, 104, r.width() - 56, 44), QtCore.Qt.TextFlag.TextWordWrap,
-                   "Voice-over and dubbing studio for small teams and freelancers")
+                   tr("Voice-over and dubbing studio for small teams and freelancers"))
         y = 172
         for ic, title, sub in self.FEATURES:
             p.setBrush(QtGui.QColor(255, 255, 255, 18))
@@ -124,7 +125,7 @@ class StartScreen(QtWidgets.QDialog):
         super().__init__(parent)
         self.settings = settings
         self.default_dir = Path(default_dir) if default_dir else Path.home()
-        self.setWindowTitle("VOX — VoiceOverXeaven")
+        self.setWindowTitle(tr("VOX — VoiceOverXeaven"))
         self.setModal(True)
         self.resize(860, 520)
         self.selection = StartSelection(mode="podcast", preset_key="male_low")
@@ -150,7 +151,7 @@ class StartScreen(QtWidgets.QDialog):
 
         # ---- recent
         recent_card, left = _card()
-        left.addWidget(self._section_label("Recent projects"))
+        left.addWidget(self._section_label(tr("Recent projects")))
         self.list_recent = QtWidgets.QListWidget()
         self.list_recent.itemDoubleClicked.connect(lambda _i: self._open_selected())
         self.list_recent.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -159,9 +160,9 @@ class StartScreen(QtWidgets.QDialog):
         self.list_recent.setIconSize(QtCore.QSize(18, 18))
         left.addWidget(self.list_recent, stretch=1)
         row = QtWidgets.QHBoxLayout()
-        self.btn_open_recent = QtWidgets.QPushButton("Open")
+        self.btn_open_recent = QtWidgets.QPushButton(tr("Open"))
         self.btn_open_recent.clicked.connect(self._open_selected)
-        btn_browse = QtWidgets.QPushButton("Open other…")
+        btn_browse = QtWidgets.QPushButton(tr("Open other…"))
         btn_browse.setIcon(icon("folder", palette.TEXT_SECONDARY, 16))
         btn_browse.clicked.connect(self._open_other)
         row.addWidget(self.btn_open_recent)
@@ -172,16 +173,16 @@ class StartScreen(QtWidgets.QDialog):
 
         # ---- new
         new_card, right = _card()
-        right.addWidget(self._section_label("New project"))
+        right.addWidget(self._section_label(tr("New project")))
         tiles = QtWidgets.QHBoxLayout()
         tiles.setSpacing(8)
         self.mode_combo = QtWidgets.QComboBox(self)  # source of truth for the mode (kept for the API)
-        self.mode_combo.addItem("Podcast — short takes", userData="podcast")
-        self.mode_combo.addItem("Audiobook — long takes", userData="audiobook")
-        self.mode_combo.addItem("Dubbing / ADR — to picture", userData="adr")
+        self.mode_combo.addItem(tr("Podcast — short takes"), userData="podcast")
+        self.mode_combo.addItem(tr("Audiobook — long takes"), userData="audiobook")
+        self.mode_combo.addItem(tr("Dubbing / ADR — to picture"), userData="adr")
         self.mode_combo.hide()
         self._tiles = QtWidgets.QButtonGroup(self)
-        for i, (label, ic) in enumerate((("Podcast", "mic"), ("Audiobook", "wave"), ("Dubbing", "film"))):
+        for i, (label, ic) in enumerate(((tr("Podcast"), "mic"), (tr("Audiobook"), "wave"), (tr("Dubbing"), "film"))):
             b = QtWidgets.QToolButton()
             b.setText(label)
             b.setIcon(icon(ic, palette.TEXT_SECONDARY, 24, active_color=palette.BRAND_A))
@@ -203,19 +204,19 @@ class StartScreen(QtWidgets.QDialog):
         right.addLayout(tiles)
         form = QtWidgets.QFormLayout()
         form.setSpacing(8)
-        self.edit_name = QtWidgets.QLineEdit(f"Session {time.strftime('%Y-%m-%d')}")
-        form.addRow("Name", self.edit_name)
+        self.edit_name = QtWidgets.QLineEdit(tr("Session {date}", date=time.strftime('%Y-%m-%d')))
+        form.addRow(tr("Name"), self.edit_name)
         folder_row = QtWidgets.QHBoxLayout()
         self.edit_folder = QtWidgets.QLineEdit(str(self.default_dir))
-        btn_folder = QtWidgets.QPushButton("Browse")
+        btn_folder = QtWidgets.QPushButton(tr("Browse"))
         btn_folder.clicked.connect(self._choose_folder)
         folder_row.addWidget(self.edit_folder)
         folder_row.addWidget(btn_folder)
-        form.addRow("Folder", folder_row)
+        form.addRow(tr("Folder"), folder_row)
         self.preset_combo = QtWidgets.QComboBox(self)
         for key, preset in PRESETS.items():
-            self.preset_combo.addItem(preset.name, userData=key)
-        form.addRow("Voice preset", self.preset_combo)
+            self.preset_combo.addItem(tr(preset.name), userData=key)
+        form.addRow(tr("Voice preset"), self.preset_combo)
         right.addLayout(tidy_form(form))
         self.hint = QtWidgets.QLabel("")
         self.hint.setWordWrap(True)
@@ -232,10 +233,10 @@ class StartScreen(QtWidgets.QDialog):
 
         buttons = QtWidgets.QHBoxLayout()
         buttons.addStretch(1)
-        cancel = QtWidgets.QPushButton("Quit")
+        cancel = QtWidgets.QPushButton(tr("Quit"))
         cancel.setObjectName("ghostBtn")
         cancel.clicked.connect(self.reject)
-        self.btn_create = QtWidgets.QPushButton("Create project")
+        self.btn_create = QtWidgets.QPushButton(tr("Create project"))
         self.btn_create.setObjectName("primaryBtn")
         self.btn_create.setIcon(icon("plus", "#ffffff", 16))
         self.btn_create.clicked.connect(self._create)
@@ -267,7 +268,7 @@ class StartScreen(QtWidgets.QDialog):
         if paths:
             self.list_recent.setCurrentRow(0)
         else:
-            self.list_recent.addItem("No recent projects yet")
+            self.list_recent.addItem(tr("No recent projects yet"))
             self.list_recent.item(0).setFlags(QtCore.Qt.ItemFlag.NoItemFlags)
         self.btn_open_recent.setEnabled(bool(paths))
 
@@ -278,11 +279,11 @@ class StartScreen(QtWidgets.QDialog):
 
     def _update_preview(self) -> None:
         target = self._target_path()
-        warn = "  — already exists, will be opened" if target.exists() else ""
-        self.path_preview.setText(f"Will be saved as {target}{warn}\nRecorded takes go to {target.stem}_audio next to it.")
+        warn = tr("  — already exists, will be opened") if target.exists() else ""
+        self.path_preview.setText(tr("Will be saved as {target}{warn}\nRecorded takes go to {stem}_audio next to it.", target=target, warn=warn, stem=target.stem))
 
     def _choose_folder(self) -> None:
-        folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Projects folder", self.edit_folder.text())
+        folder = QtWidgets.QFileDialog.getExistingDirectory(self, tr("Projects folder"), self.edit_folder.text())
         if folder:
             self.edit_folder.setText(folder)
 
@@ -293,13 +294,13 @@ class StartScreen(QtWidgets.QDialog):
             if idx >= 0:
                 self.preset_combo.setCurrentIndex(idx)
             self.hint.setText(
-                "Dubbing / ADR: import the picture, VOX reads the lips. Record lines in cycles, "
-                "align takes to the original and check sync phrase by phrase."
+                tr("Dubbing / ADR: import the picture, VOX reads the lips. Record lines in cycles, "
+                "align takes to the original and check sync phrase by phrase.")
             )
         elif mode == "audiobook":
-            self.hint.setText("Audiobook: long takes, gate and de-reverb on by default.")
+            self.hint.setText(tr("Audiobook: long takes, gate and de-reverb on by default."))
         else:
-            self.hint.setText("Podcast: short takes. Ctrl+wheel zooms the timeline.")
+            self.hint.setText(tr("Podcast: short takes. Ctrl+wheel zooms the timeline."))
         workflow = WORKFLOWS.get(mode)
         if workflow and mode != "adr":
             idx = self.preset_combo.findData(workflow.preset_key)
@@ -321,7 +322,7 @@ class StartScreen(QtWidgets.QDialog):
             self._open_path(Path(data))
 
     def _open_other(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Open project", str(self.default_dir), "VOX Project (*.voxproj)")
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Open project"), str(self.default_dir), tr("VOX project") + " (*.voxproj)")
         if path:
             self._open_path(Path(path))
 

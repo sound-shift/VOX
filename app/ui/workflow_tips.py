@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from PySide6 import QtWidgets
 
+from app.i18n import tr
 from app.ui import palette
 
 TIPS = {
@@ -20,12 +21,12 @@ class WorkflowTipsBar(QtWidgets.QFrame):
         )
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(12, 4, 12, 4)
-        self.label = QtWidgets.QLabel(TIPS["podcast"])
+        self.label = QtWidgets.QLabel(tr(TIPS["podcast"]))
         self.label.setStyleSheet(f"color: {palette.TEXT_SECONDARY}; font-size: 11px;")
         layout.addWidget(self.label)
 
     def set_mode(self, mode: str) -> None:
-        self.label.setText(TIPS.get(mode, TIPS["podcast"]))
+        self.label.setText(tr(TIPS.get(mode, TIPS["podcast"])))
 
     def set_message(self, text: str) -> None:
         self.label.setText(text)

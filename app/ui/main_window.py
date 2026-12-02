@@ -48,9 +48,10 @@ from app.ui.video_panel import VideoPanel
 from app.ui.workflow_tips import WorkflowTipsBar
 from app.video.proxy import existing_proxy, make_proxy
 from app.video.session import VideoSession
+from app.i18n import tr
 
-VIDEO_IMPORT_FILTER = "Video (*.mp4 *.mov *.mkv *.avi *.webm *.m4v);;All files (*.*)"
-REFERENCE_FILTER = "Audio (*.wav *.flac *.mp3 *.ogg *.m4a);;All files (*.*)"
+VIDEO_IMPORT_FILTER = tr("Video") + " (*.mp4 *.mov *.mkv *.avi *.webm *.m4v);;" + tr("All files") + " (*.*)"
+REFERENCE_FILTER = tr("Audio") + " (*.wav *.flac *.mp3 *.ogg *.m4a);;" + tr("All files") + " (*.*)"
 POLL_MS = 33
 
 
@@ -175,15 +176,15 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self.tips_bar.set_mode(mode)
         self.video_panel.set_adr_mode(mode == "adr")
         self._update_title()
-        self._set_status(f"Workflow: {self._mode_label()}")
+        self._set_status(tr("Workflow: {v1}", v1=self._mode_label()))
 
     def _mode_label(self) -> str:
-        return {"podcast": "Podcast", "audiobook": "Audiobook", "adr": "ADR"}.get(self.mode, self.mode)
+        return {"podcast": tr("Podcast"), "audiobook": tr("Audiobook"), "adr": tr("Dubbing")}.get(self.mode, self.mode)
 
     def _update_title(self) -> None:
-        name = self.project_path.stem if self.project_path else "Untitled"
+        name = self.project_path.stem if self.project_path else tr("Untitled")
         star = " •" if self._dirty else ""
-        self.setWindowTitle(f"{name}{star} — VOX ({self._mode_label()})")
+        self.setWindowTitle(tr("{name}{star} — VOX ({v3})", name=name, star=star, v3=self._mode_label()))
         if hasattr(self, "lbl_project"):
             self.lbl_project.setText(f"{name}{star}")
             self.lbl_mode.setText(self._mode_label().upper())
@@ -249,7 +250,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         chip_lay = QtWidgets.QHBoxLayout(chip)
         chip_lay.setContentsMargins(0, 0, 10, 0)
         chip_lay.setSpacing(8)
-        logo = QtWidgets.QLabel("VOX")
+        logo = QtWidgets.QLabel(tr("VOX"))
         logo.setStyleSheet(f"color: {palette.BRAND_A}; font-weight: 900; letter-spacing: 2px;")
         self.lbl_project = QtWidgets.QLabel("")
         self.lbl_project.setStyleSheet(f"color: {palette.TEXT_PRIMARY}; font-weight: 600;")
@@ -268,7 +269,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         root.addWidget(self.transport_bar)
         self.setCentralWidget(shell)
 
-        self.device_label = QtWidgets.QLabel("audio off")
+        self.device_label = QtWidgets.QLabel(tr("audio off"))
         self.statusBar().addPermanentWidget(self.device_label)
 
         self.arrange_view.trackSelected.connect(self._on_track_selected)
@@ -303,45 +304,45 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
 
     def _create_menus(self) -> None:
         bar = self.menuBar()
-        file_menu = bar.addMenu("File")
-        file_menu.addAction("New", self.new_project)
-        file_menu.addAction("Open…", self.open_project)
-        file_menu.addAction("Save", self.save_project)
-        file_menu.addAction("Save As…", self.save_project_as)
-        self.recent_menu = file_menu.addMenu("Open Recent")
+        file_menu = bar.addMenu(tr("File"))
+        file_menu.addAction(tr("New"), self.new_project)
+        file_menu.addAction(tr("Open…"), self.open_project)
+        file_menu.addAction(tr("Save"), self.save_project)
+        file_menu.addAction(tr("Save As…"), self.save_project_as)
+        self.recent_menu = file_menu.addMenu(tr("Open Recent"))
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
-        file_menu.addAction("Clean Up Unused Audio…", self.clean_unused_audio)
+        file_menu.addAction(tr("Clean Up Unused Audio…"), self.clean_unused_audio)
         file_menu.addSeparator()
-        file_menu.addAction("Import Audio…", self.import_audio)
-        file_menu.addAction("Import Video…", self.import_video)
-        file_menu.addAction("Import Script (subtitles / cue sheet)…", self.import_script)
-        file_menu.addAction("Export…", self.export_audio)
-        file_menu.addAction("Deliver to the Mix (BWF + AAF / EDL)…", self.export_for_mix)
+        file_menu.addAction(tr("Import Audio…"), self.import_audio)
+        file_menu.addAction(tr("Import Video…"), self.import_video)
+        file_menu.addAction(tr("Import Script (subtitles / cue sheet)…"), self.import_script)
+        file_menu.addAction(tr("Export…"), self.export_audio)
+        file_menu.addAction(tr("Deliver to the Mix (BWF + AAF / EDL)…"), self.export_for_mix)
         file_menu.addSeparator()
-        file_menu.addAction("Exit", self.close)
+        file_menu.addAction(tr("Exit"), self.close)
 
-        edit_menu = bar.addMenu("Edit")
-        edit_menu.addAction("Undo", self.undo)
-        edit_menu.addAction("Redo", self.redo)
+        edit_menu = bar.addMenu(tr("Edit"))
+        edit_menu.addAction(tr("Undo"), self.undo)
+        edit_menu.addAction(tr("Redo"), self.redo)
         edit_menu.addSeparator()
-        edit_menu.addAction("Delete Clip at Playhead", self.delete_clip_at_playhead)
-        edit_menu.addAction("Add Track", self.add_track)
+        edit_menu.addAction(tr("Delete Clip at Playhead"), self.delete_clip_at_playhead)
+        edit_menu.addAction(tr("Add Track"), self.add_track)
 
-        options_menu = bar.addMenu("Options")
-        options_menu.addAction("Preferences…", self.open_preferences)
-        options_menu.addAction("MP3 Bitrate…", self._choose_bitrate)
-        options_menu.addAction("Capture Noise Print @ Playhead", self.capture_noise_sample)
-        options_menu.addAction("Set Reference (Match EQ)…", self._choose_reference)
-        options_menu.addAction("Use Picture Lock as Reference", self.use_picture_lock_reference)
+        options_menu = bar.addMenu(tr("Options"))
+        options_menu.addAction(tr("Preferences…"), self.open_preferences)
+        options_menu.addAction(tr("MP3 Bitrate…"), self._choose_bitrate)
+        options_menu.addAction(tr("Capture Noise Print @ Playhead"), self.capture_noise_sample)
+        options_menu.addAction(tr("Set Reference (Match EQ)…"), self._choose_reference)
+        options_menu.addAction(tr("Use Picture Lock as Reference"), self.use_picture_lock_reference)
 
-        view_menu = bar.addMenu("View")
-        view_menu.addAction("Zoom In", lambda: self.arrange_view.set_zoom(1))
-        view_menu.addAction("Zoom Out", lambda: self.arrange_view.set_zoom(-1))
-        follow = view_menu.addAction("Follow Playhead")
+        view_menu = bar.addMenu(tr("View"))
+        view_menu.addAction(tr("Zoom In"), lambda: self.arrange_view.set_zoom(1))
+        view_menu.addAction(tr("Zoom Out"), lambda: self.arrange_view.set_zoom(-1))
+        follow = view_menu.addAction(tr("Follow Playhead"))
         follow.setCheckable(True)
         follow.setChecked(True)
         follow.toggled.connect(lambda on: setattr(self.arrange_view, "follow_playhead", on))
-        view_menu.addAction("Quick Tour…", self.show_quick_tour)
+        view_menu.addAction(tr("Quick Tour…"), self.show_quick_tour)
 
     def _wire_transport(self) -> None:
         self.transport_bar.playClicked.connect(self.toggle_playback)
@@ -491,7 +492,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             try:
                 self.engine.update_snapshot(self._build_snapshot())
             except Exception as exc:
-                self._set_status(f"Processing update failed: {exc}")
+                self._set_status(tr("Processing update failed: {exc}", exc=exc))
 
     # ================================================================== input monitoring
     def _monitor_track(self):
@@ -519,7 +520,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         track = self._monitor_track()
         if track is None or mode == MONITOR_OFF:
             self.engine.set_input_monitor(MONITOR_OFF)
-            self.process_panel.set_input_monitor(mode, "Arm a track to hear the mic" if mode != MONITOR_OFF else "")
+            self.process_panel.set_input_monitor(mode, tr("Arm a track to hear the mic") if mode != MONITOR_OFF else "")
             return
         processor = None
         skipped = []
@@ -539,20 +540,20 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
                 if uid not in live_uids:
                     self._monitor_plugins.pop(uid)
         self.engine.set_input_monitor(mode, processor)
-        note = f"{track.name}: ~{self.engine.monitor_latency_ms():.0f} ms mic → headphones" if self.engine.is_open else ""
+        note = tr("{name}: ~{ms:.0f} ms mic → headphones", name=track.name, ms=self.engine.monitor_latency_ms()) if self.engine.is_open else ""
         if mode == MONITOR_PROCESSED:
-            note += " · EQ + dynamics (denoise is heard on playback)"
+            note += tr(" · EQ + dynamics (denoise is heard on playback)")
         if skipped:
-            note += f" · not in monitor (latency): {', '.join(skipped)}"
+            note += tr(" · not in monitor (latency): {names}", names=', '.join(skipped))
         self.process_panel.set_input_monitor(mode, note)
 
     def _on_input_monitor_changed(self, mode: str) -> None:
         first_time = not self.settings.get_option("audio", "monitor_warned", False)
         if mode != MONITOR_OFF and first_time:
             QtWidgets.QMessageBox.information(
-                self, "Hear mic",
-                "Use headphones — with speakers the mic picks up its own sound and howls.\n\n"
-                "For the shortest delay choose the ASIO driver and the Lowest buffer in Options → Preferences → Audio.",
+                self, tr("Hear mic"),
+                tr("Use headphones — with speakers the mic picks up its own sound and howls.\n\n"
+                "For the shortest delay choose the ASIO driver and the Lowest buffer in Options → Preferences → Audio."),
             )
             self.settings.set_option("audio", "monitor_warned", True)
         self.settings.set_option("audio", "input_monitor", mode)
@@ -573,7 +574,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             self.engine.open(need_input=need_input)
         except EngineError as exc:
             self._set_status(str(exc))
-            QtWidgets.QMessageBox.warning(self, "Audio device", f"{exc}\n\nCheck Options → Preferences → Audio.")
+            QtWidgets.QMessageBox.warning(self, tr("Audio device"), tr("{exc}\n\nCheck Options → Preferences → Audio.", exc=exc))
             return False
         self._update_device_label()
         return True
@@ -582,11 +583,11 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         if self.engine.monitor_mode != MONITOR_OFF or self.settings.get_option("audio", "input_monitor", MONITOR_OFF) != MONITOR_OFF:
             QtCore.QTimer.singleShot(0, self._update_input_monitor)
         if not self.engine.is_open:
-            self.device_label.setText("audio off")
+            self.device_label.setText(tr("audio off"))
             return
         lin, lout = self.engine.latency_info()
         text = self.engine.device_description()
-        self.device_label.setText(f"{text}  ·  in {lin * 1000:.0f} ms / out {lout * 1000:.0f} ms")
+        self.device_label.setText(tr("{v0}  ·  in {v2:.0f} ms / out {v4:.0f} ms", v0=text, v2=lin * 1000, v4=lout * 1000))
 
     def _maybe_close_stream(self) -> None:
         if self.engine.is_playing:
@@ -607,11 +608,11 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             if event == "auto_stop":
                 self._stop_transport()
             elif event.startswith("render_error"):
-                self._set_status(f"Audio render error: {event.split(':', 1)[-1]}")
+                self._set_status(tr("Audio render error: {v1}", v1=event.split(':', 1)[-1]))
             elif event.startswith("monitor_error"):
-                self._set_status(f"Processed monitoring stopped (direct now): {event.split(':', 1)[-1]}")
+                self._set_status(tr("Processed monitoring stopped (direct now): {v1}", v1=event.split(':', 1)[-1]))
             elif event.startswith("no_input"):
-                self._set_status("Microphone could not be opened — playback only")
+                self._set_status(tr("Microphone could not be opened — playback only"))
         if not self.engine.is_playing:
             return
         pos = self.engine.position_sec()
@@ -637,7 +638,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         n_pass = self.engine.cycle_pass()
         if n_pass is not None and pos >= (self._loop_in or 0.0) and n_pass != self._cycle_status:
             self._cycle_status = n_pass
-            self._set_status(f"\u25cf Cycle recording \u2014 pass {n_pass} (every pass becomes a take) \u2014 Space to stop")
+            self._set_status(tr("● Cycle recording — pass {n_pass} (every pass becomes a take) — Space to stop", n_pass=n_pass))
 
     # ================================================================== transport
     def _loop_tuple(self) -> Optional[tuple[float, float]]:
@@ -651,7 +652,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return
         if self.engine.is_playing:
             self._stop_transport()
-            self._set_status("Paused")
+            self._set_status(tr("Paused"))
             return
         if not self._ensure_stream(need_input=any(t.armed for t in self.timeline.tracks.values())):
             return
@@ -663,17 +664,17 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._stop_pressed_once = False
         self.transport.play()
         self.transport_bar.set_playing(True)
-        self._set_status("Playing")
+        self._set_status(tr("Playing"))
 
     def stop_playback(self) -> None:
         if self.engine.is_playing:
             self._stop_transport()
-            self._set_status("Stopped")
+            self._set_status(tr("Stopped"))
             self._stop_pressed_once = True
             return
         # second press: back to start
         self._seek_to(0.0)
-        self._set_status("Stopped · at start")
+        self._set_status(tr("Stopped · at start"))
 
     def _stop_transport(self) -> None:
         was_recording = self.engine.is_recording
@@ -681,7 +682,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             result = self.engine.stop()
         except EngineError as exc:
             result = None
-            QtWidgets.QMessageBox.critical(self, "Recording", str(exc))
+            QtWidgets.QMessageBox.critical(self, tr("Recording"), str(exc))
         self.transport.pause()
         self.transport_bar.set_playing(False)
         self.transport_bar.set_recording(False)
@@ -736,17 +737,17 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             self._start_recording(self._loop_in, punch_out=self._loop_out)
         else:
             self._start_recording(self.transport.position, punch_out=None)
-            self._set_status("Punch-in without loop region: recording until Stop (set [ and ] for auto punch-out)")
+            self._set_status(tr("Punch-in without loop region: recording until Stop (set [ and ] for auto punch-out)"))
 
     def _start_recording(self, start_sec: float, punch_out: Optional[float], cycle: Optional[tuple] = None) -> None:
         track_id = self._selected_track_id()
         if track_id is None:
-            QtWidgets.QMessageBox.information(self, "Record", "Add or select a track first")
+            QtWidgets.QMessageBox.information(self, tr("Record"), tr("Add or select a track first"))
             self.transport_bar.set_recording(False)
             return
         track = self.timeline.get_track(track_id)
         if track.is_guide:
-            QtWidgets.QMessageBox.information(self, "Record", "Picture Lock is a guide track — select a voice track")
+            QtWidgets.QMessageBox.information(self, tr("Record"), tr("Picture Lock is a guide track — select a voice track"))
             self.transport_bar.set_recording(False)
             return
         if not track.armed:
@@ -773,7 +774,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             )
         except EngineError as exc:
             self.transport_bar.set_recording(False)
-            QtWidgets.QMessageBox.warning(self, "Record", str(exc))
+            QtWidgets.QMessageBox.warning(self, tr("Record"), str(exc))
             return
         self._record_track_id = track_id
         self._update_input_monitor()
@@ -785,12 +786,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self.transport_bar.set_playing(True)
         self._cycle_status = None
         if cycle is not None:
-            where = f"cycle {cycle[0]:.1f}\u2013{cycle[1]:.1f}s"
+            where = tr("cycle {a:.1f}–{b:.1f}s", a=cycle[0], b=cycle[1])
         elif punch_out is not None:
             where = f"{start_sec:.1f}\u2013{punch_out:.1f}s"
         else:
-            where = f"from {start_sec:.1f}s"
-        self._set_status(f"\u25cf Recording {track.name} {where} \u2014 Space/\u25cf to stop")
+            where = tr("from {t:.1f}s", t=start_sec)
+        self._set_status(tr("● Recording {name} {where} — Space/● to stop", name=track.name, where=where))
 
     def _commit_recording(self, result) -> None:
         track_id = self._record_track_id
@@ -801,7 +802,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
                 result.path.unlink(missing_ok=True)
             except OSError:
                 pass
-            self._set_status("Recording too short — discarded")
+            self._set_status(tr("Recording too short — discarded"))
             return
         data = open_take(result.path)
         if result.cycle_len:
@@ -821,12 +822,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._sync_transport_time()
         self._timeline_changed()
         secs = result.frames / self.timeline.sample_rate
-        extra = f" · {result.overflows} input dropouts!" if result.overflows else ""
-        kind = "new take" if len(rec.clip.takes) > 1 else "clip"
+        extra = tr(" · {n} input dropouts!", n=result.overflows) if result.overflows else ""
+        kind = tr("new take") if len(rec.clip.takes) > 1 else tr("clip")
         peak = float(np.max(np.abs(data))) if len(data) else 0.0
-        clip_warn = " · CLIPPING — lower the mic gain" if peak >= 0.989 else ""
+        clip_warn = tr(" · CLIPPING — lower the mic gain") if peak >= 0.989 else ""
         self._cues_mark_recorded(result.start_sec, result.start_sec + secs)
-        self._set_status(f"Recorded {secs:.1f}s ({kind}){extra}{clip_warn}")
+        self._set_status(tr("Recorded {secs:.1f}s ({kind}){extra}{clip_warn}", secs=secs, kind=kind, extra=extra, clip_warn=clip_warn))
 
     def _commit_cycle(self, track_id: int, result, data: np.ndarray) -> None:
         """Split a cycle recording into passes; each complete pass becomes a take of the loop clip."""
@@ -840,7 +841,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             if len(chunk) >= length or len(chunk) >= max(int(0.5 * sr), length // 2):
                 passes.append(np.asarray(chunk, dtype=np.float32))
         if not passes:
-            self._set_status("Cycle recording too short \u2014 nothing kept")
+            self._set_status(tr("Cycle recording too short \u2014 nothing kept"))
             return
         self._undo_push()
         for chunk in passes:
@@ -862,8 +863,8 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._sync_transport_time()
         self._timeline_changed()
         self._cues_mark_recorded(result.start_sec, result.start_sec + length / sr, takes=len(passes))
-        extra = f" \u00b7 {result.overflows} input dropouts!" if result.overflows else ""
-        self._set_status(f"Cycle recording: {len(passes)} pass(es) \u2192 takes (click the lanes to choose){extra}")
+        extra = tr(" · {n} input dropouts!", n=result.overflows) if result.overflows else ""
+        self._set_status(tr("Cycle recording: {v1} pass(es) → takes (click the lanes to choose){extra}", v1=len(passes), extra=extra))
 
     # ================================================================== tracks
     def _selected_track_id(self) -> Optional[int]:
@@ -879,7 +880,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self.transport_bar.set_armed(track.armed)
         self.process_panel.set_monitor_checked(track.monitor_processed)
         self._refresh_plugin_list()
-        self._set_status(f"Track: {track.name}")
+        self._set_status(tr("Track: {name}", name=track.name))
 
     # ================================================================== volume
     def _on_volume_changed(self, track_id: int, db: float) -> None:
@@ -893,7 +894,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         track.volume_db = old_db
         self._undo_push()
         track.volume_db = new_db
-        self._set_status(f"{track.name}: {new_db:+.1f} dB")
+        self._set_status(tr("{name}: {new_db:+.1f} dB", name=track.name, new_db=new_db))
 
     # ================================================================== plug-ins
     def _selected_track(self):
@@ -925,7 +926,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return
         if not pedalboard_available():
             QtWidgets.QMessageBox.information(
-                self, "Plug-ins", "VST3 hosting needs the 'pedalboard' package:\n\npip install pedalboard"
+                self, tr("Plug-ins"), tr("VST3 hosting needs the 'pedalboard' package:\n\npip install pedalboard")
             )
             return
         menu = QtWidgets.QMenu(self)
@@ -935,12 +936,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             act.setData(str(path))
         if found:
             menu.addSeparator()
-        browse = menu.addAction("Browse for a .vst3 file\u2026")
+        browse = menu.addAction(tr("Browse for a .vst3 file\u2026"))
         chosen = menu.exec(QtGui.QCursor.pos())
         if chosen is None:
             return
         if chosen is browse:
-            path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "VST3 plug-in", "", "VST3 (*.vst3)")
+            path, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("VST3 plug-in"), "", tr("VST3 plug-ins") + " (*.vst3)")
             if not path:
                 return
         else:
@@ -949,15 +950,15 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         try:
             names = plugin_names(path)
         except Exception as exc:
-            QtWidgets.QMessageBox.warning(self, "Plug-ins", f"Could not load {Path(path).name}:\n{exc}")
+            QtWidgets.QMessageBox.warning(self, tr("Plug-ins"), tr("Could not load {name}:\n{exc}", name=Path(path).name, exc=exc))
             return
         if len(names) > 1:
-            sub, ok = QtWidgets.QInputDialog.getItem(self, "Plug-in", "This file contains several plug-ins:", names, 0, False)
+            sub, ok = QtWidgets.QInputDialog.getItem(self, tr("Plug-in"), tr("This file contains several plug-ins:"), names, 0, False)
             if not ok:
                 return
         slot = PluginSlot(path=str(path), name=sub or (names[0] if names else Path(path).stem), plugin_name=sub)
         if self.plugins.live(slot) is None:
-            QtWidgets.QMessageBox.warning(self, "Plug-ins", f"Could not load {slot.name}:\n{self.plugins.error(slot)}")
+            QtWidgets.QMessageBox.warning(self, tr("Plug-ins"), tr("Could not load {name}:\n{v3}", name=slot.name, v3=self.plugins.error(slot)))
             self.plugins.forget(slot.uid)
             return
         self._undo_push()
@@ -965,7 +966,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._plugins_changed()
         self.process_panel.select_plugin_row(len(track.plugins) - 1)
         lat = self.plugins.live(slot).latency
-        self._set_status(f"Inserted {slot.name} on {track.name}" + (f" (latency {lat} samples, compensated)" if lat else ""))
+        self._set_status(tr("Inserted {name} on {name2}", name=slot.name, name2=track.name) + (tr(" (latency {lat} samples, compensated)", lat=lat) if lat else ""))
 
     def edit_plugin(self, index: int) -> None:
         track = self._selected_track()
@@ -973,16 +974,16 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return
         slot = track.plugins[index]
         if self.plugins.editor_open:
-            self._set_status("Close the open plug-in window first")
+            self._set_status(tr("Close the open plug-in window first"))
             return
         try:
-            self._set_status(f"{slot.name} editor open \u2014 close its window to return")
+            self._set_status(tr("{name} editor open — close its window to return", name=slot.name))
             self.plugins.show_editor(slot)  # nested message loop; the app keeps running
         except Exception as exc:
-            QtWidgets.QMessageBox.warning(self, "Plug-ins", f"Could not open {slot.name}:\n{exc}")
+            QtWidgets.QMessageBox.warning(self, tr("Plug-ins"), tr("Could not open {name}:\n{exc}", name=slot.name, exc=exc))
             return
         self._mark_dirty()
-        self._set_status(f"{slot.name} settings kept")
+        self._set_status(tr("{name} settings kept", name=slot.name))
         if self._close_after_editor:
             QtCore.QTimer.singleShot(0, self.close)
 
@@ -994,7 +995,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._undo_push()
         slot = track.plugins.pop(index)
         self._plugins_changed()
-        self._set_status(f"Removed {slot.name}")
+        self._set_status(tr("Removed {name}", name=slot.name))
 
     def move_plugin(self, index: int, delta: int) -> None:
         track = self._selected_track()
@@ -1045,7 +1046,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._timeline_changed()
 
     def add_track(self) -> None:
-        name, ok = QtWidgets.QInputDialog.getText(self, "Add track", "Track name:", text=f"Voice {len(self.timeline.tracks) + 1}")
+        name, ok = QtWidgets.QInputDialog.getText(self, tr("Add track"), tr("Track name:"), text=tr("Voice {v1}", v1=len(self.timeline.tracks) + 1))
         if not ok or not name.strip():
             return
         self._undo_push()
@@ -1076,13 +1077,13 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         if self._undo.undo(self.timeline):
             self._timeline_changed()
             self._refresh_plugin_list()
-            self._set_status("Undo")
+            self._set_status(tr("Undo"))
 
     def redo(self) -> None:
         if self._undo.redo(self.timeline):
             self._timeline_changed()
             self._refresh_plugin_list()
-            self._set_status("Redo")
+            self._set_status(tr("Redo"))
 
     def _clip_at_playhead(self, track_id: int, *, fallback_first: bool = True) -> tuple[Optional[Clip], float]:
         track = self.timeline.get_track(track_id)
@@ -1101,7 +1102,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._undo_push()
         if self.timeline.set_active_take(clip_id, take_id):
             self._timeline_changed()
-            self._set_status(f"Active take #{take_id}")
+            self._set_status(tr("Active take #{take_id}", take_id=take_id))
 
     def cycle_take_lane(self) -> None:
         track_id = self._selected_track_id()
@@ -1109,12 +1110,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return
         clip, _ = self._clip_at_playhead(track_id)
         if clip is None or len(clip.takes) < 2:
-            self._set_status("Single take only")
+            self._set_status(tr("Single take only"))
             return
         self._undo_push()
         take_id = self.timeline.cycle_active_take(clip.id)
         self._timeline_changed()
-        self._set_status(f"Active take #{take_id}")
+        self._set_status(tr("Active take #{take_id}", take_id=take_id))
 
     def blade_at_cursor(self) -> None:
         track_id = self._selected_track_id()
@@ -1123,12 +1124,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         clip, _ = self._clip_at_playhead(track_id, fallback_first=False)
         position = self.transport.position
         if clip is None or not (clip.start < position < clip.end):
-            self._set_status("Blade: put the playhead inside a clip on the selected track")
+            self._set_status(tr("Blade: put the playhead inside a clip on the selected track"))
             return
         self._undo_push()
         self.timeline.blade(clip.id, position)
         self._timeline_changed()
-        self._set_status(f"Split at {position:.2f}s")
+        self._set_status(tr("Split at {position:.2f}s", position=position))
 
     def delete_clip_at_playhead(self) -> None:
         track_id = self._selected_track_id()
@@ -1136,17 +1137,17 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return
         clip, _ = self._clip_at_playhead(track_id, fallback_first=False)
         if clip is None:
-            self._set_status("No clip at playhead on the selected track")
+            self._set_status(tr("No clip at playhead on the selected track"))
             return
         self._undo_push()
         self.timeline.remove_clip(clip.id)
         self._timeline_changed()
-        self._set_status("Clip deleted (Ctrl+Z to undo)")
+        self._set_status(tr("Clip deleted (Ctrl+Z to undo)"))
 
     def add_marker_at_cursor(self) -> None:
         marker = self.timeline.add_marker(self.transport.position, f"M{len(self.timeline.markers) + 1}")
         self._timeline_changed()
-        self._set_status(f"Marker {marker.name} @ {marker.position:.1f}s")
+        self._set_status(tr("Marker {name} @ {position:.1f}s", name=marker.name, position=marker.position))
 
     # ================================================================== loop
     def set_loop_in(self) -> None:
@@ -1154,14 +1155,14 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         if self._loop_out is not None and self._loop_out <= self._loop_in:
             self._loop_out = None
         self._update_loop_ui()
-        self._set_status(f"Loop in @ {self._loop_in:.1f}s")
+        self._set_status(tr("Loop in @ {loop_in:.1f}s", loop_in=self._loop_in))
 
     def set_loop_out(self) -> None:
         self._loop_out = self.transport.position
         if self._loop_in is not None and self._loop_out <= self._loop_in:
             self._loop_in, self._loop_out = self._loop_out, self._loop_in
         self._update_loop_ui()
-        self._set_status(f"Loop out @ {self._loop_out:.1f}s")
+        self._set_status(tr("Loop out @ {loop_out:.1f}s", loop_out=self._loop_out))
 
     def toggle_loop_hotkey(self) -> None:
         self.transport_bar.btn_loop.toggle()
@@ -1169,14 +1170,14 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
 
     def toggle_loop(self) -> None:
         if self._loop_in is None or self._loop_out is None:
-            QtWidgets.QMessageBox.information(self, "Loop", "Set loop in ([) and loop out (]) first")
+            QtWidgets.QMessageBox.information(self, tr("Loop"), tr("Set loop in ([) and loop out (]) first"))
             self.transport_bar.btn_loop.setChecked(False)
             return
         self._loop_enabled = self.transport_bar.btn_loop.isChecked()
         self._update_loop_ui()
         if self.engine.is_playing and not self.engine.is_recording:
             self.engine.set_loop(self._loop_tuple())
-        self._set_status("Loop on" if self._loop_enabled else "Loop off")
+        self._set_status(tr("Loop on") if self._loop_enabled else tr("Loop off"))
 
     def _update_loop_ui(self) -> None:
         self.arrange_view.set_loop_region(self._loop_in, self._loop_out)
@@ -1194,43 +1195,43 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
     def capture_noise_sample(self) -> None:
         track_id = self._selected_track_id()
         if track_id is None:
-            QtWidgets.QMessageBox.information(self, "Noise print", "Select a track with audio first")
+            QtWidgets.QMessageBox.information(self, tr("Noise print"), tr("Select a track with audio first"))
             return
         clip, offset = self._clip_at_playhead(track_id, fallback_first=False)
         take = clip.active_take() if clip else None
         if take is None or not take.has_audio():
-            QtWidgets.QMessageBox.information(self, "Noise print", "Put the playhead on a noise-only moment of a clip")
+            QtWidgets.QMessageBox.information(self, tr("Noise print"), tr("Put the playhead on a noise-only moment of a clip"))
             return
         sr = self.timeline.sample_rate
         center = int(offset * sr)
         half = int(0.25 * sr)
         segment = np.asarray(take.data[max(0, center - half) : min(len(take.data), center + half)])
         if len(segment) < sr // 20:
-            QtWidgets.QMessageBox.warning(self, "Noise print", "Too little audio at playhead — need ~0.05 s of noise")
+            QtWidgets.QMessageBox.warning(self, tr("Noise print"), tr("Too little audio at playhead — need ~0.05 s of noise"))
             return
         try:
             profile = NoiseProfile.capture(segment, sr)
         except ValueError as exc:
-            QtWidgets.QMessageBox.warning(self, "Noise print", str(exc))
+            QtWidgets.QMessageBox.warning(self, tr("Noise print"), str(exc))
             return
         self._noise_profile = profile
         self.settings.set_option("processing", "noise_profile", profile.to_dict())
         self.process_panel.set_noise_profile_status(profile.duration_sec)
         self._push_snapshot()
-        self._set_status(f"Noise profile captured ({profile.duration_sec:.2f}s)")
+        self._set_status(tr("Noise profile captured ({duration_sec:.2f}s)", duration_sec=profile.duration_sec))
 
     def _ensure_picture_track(self):
         for track in self.timeline.tracks.values():
             if track.is_guide:
                 return track
-        return self.timeline.add_track("Picture Lock", TRACK_COLORS[2], kind=TRACK_GUIDE)
+        return self.timeline.add_track(tr("Picture Lock"), TRACK_COLORS[2], kind=TRACK_GUIDE)
 
     def use_picture_lock_reference(self) -> None:
         track = next((t for t in self.timeline.tracks.values() if t.is_guide), None)
         clip = track.clips[0] if track and track.clips else None
         take = clip.active_take() if clip else None
         if take is None or not take.has_audio():
-            QtWidgets.QMessageBox.information(self, "Match EQ", "Import video first (Picture Lock track)")
+            QtWidgets.QMessageBox.information(self, tr("Match EQ"), tr("Import video first (Picture Lock track)"))
             return
         if take.source and Path(take.source).exists():
             ref_path = Path(take.source)
@@ -1241,7 +1242,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             write_wav_mono(ref_path, take.data, self.timeline.sample_rate)
         self.settings.set_option("processing", "reference_file", str(ref_path))
         self._push_snapshot()
-        self._set_status(f"Match EQ reference: Picture Lock ({len(take.data) / self.timeline.sample_rate:.1f}s)")
+        self._set_status(tr("Match EQ reference: Picture Lock ({v1:.1f}s)", v1=len(take.data) / self.timeline.sample_rate))
 
     def isolate_take_offline(self) -> None:
         track_id = self._selected_track_id()
@@ -1250,7 +1251,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         clip, _ = self._clip_at_playhead(track_id, fallback_first=False)
         take = clip.active_take() if clip else None
         if clip is None or take is None or not take.has_audio():
-            QtWidgets.QMessageBox.information(self, "Isolate", "Put the playhead on a clip of the selected track")
+            QtWidgets.QMessageBox.information(self, tr("Isolate"), tr("Put the playhead on a clip of the selected track"))
             return
         amount = max(0.5, self.process_panel.processing_state().isolation_amount)
         use_ml = self.process_panel.processing_state().use_ml_isolation
@@ -1271,18 +1272,18 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             new = np.asarray(result, dtype=np.float32)
             self.timeline.add_take(clip, data=new, start=0.0, end=len(new) / sr, active=True)
             self._timeline_changed()
-            self._set_status("Isolated take added (previous take kept in lanes)")
+            self._set_status(tr("Isolated take added (previous take kept in lanes)"))
 
         label = "Demucs" if use_ml else "HPSS"
-        self._run_task(f"Isolating voice ({label})…", work, done, determinate=False)
+        self._run_task(tr("Isolating voice ({label})…", label=label), work, done, determinate=False)
 
     # ================================================================== import / export
     def import_audio(self) -> None:
         track_id = self._selected_track_id()
         if track_id is None or self.timeline.get_track(track_id).is_guide:
-            QtWidgets.QMessageBox.information(self, "Import", "Select a voice track first")
+            QtWidgets.QMessageBox.information(self, tr("Import"), tr("Select a voice track first"))
             return
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Import audio", filter=AUDIO_IMPORT_FILTER)
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Import audio"), filter=AUDIO_IMPORT_FILTER)
         if not path:
             return
         sr = self.timeline.sample_rate
@@ -1308,12 +1309,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
                 source=str(target.resolve()), lufs=float(lufs) if np.isfinite(lufs) else None,
             )
             self._timeline_changed()
-            self._set_status(f"Imported {Path(path).name} ({duration:.1f}s)")
+            self._set_status(tr("Imported {name} ({duration:.1f}s)", name=Path(path).name, duration=duration))
 
-        self._run_task(f"Importing {Path(path).name}…", work, done, determinate=False)
+        self._run_task(tr("Importing {name}…", name=Path(path).name), work, done, determinate=False)
 
     def import_video(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Import video (ADR)", filter=VIDEO_IMPORT_FILTER)
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Import video (ADR)"), filter=VIDEO_IMPORT_FILTER)
         if not path:
             return
         video_path = Path(path)
@@ -1358,14 +1359,14 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             self._persist_video_path()
             self._apply_video_fps()
             self._timeline_changed()
-            self._set_status(f"Video loaded: {video_path.name} ({duration:.1f}s, {self._video_fps:g} fps)")
+            self._set_status(tr("Video loaded: {name} ({duration:.1f}s, {video_fps:g} fps)", name=video_path.name, duration=duration, video_fps=self._video_fps))
             self._set_lips(None)
             from app.lipsync import mouth
 
             if mouth.available():
                 QtCore.QTimer.singleShot(0, self.analyse_lips)
 
-        label = "Extracting audio and building a video proxy" if use_proxy else "Extracting audio"
+        label = tr("Extracting audio and building a video proxy") if use_proxy else tr("Extracting audio")
         self._run_task(f"{label} \u2014 {video_path.name}\u2026", work, done, determinate=use_proxy)
 
     def export_audio(self) -> None:
@@ -1373,7 +1374,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             self._stop_transport()
         voice = [t for t in self.timeline.audible_tracks() if not t.is_guide and t.clips]
         if not voice:
-            QtWidgets.QMessageBox.warning(self, "Export", "Nothing to export (voice tracks are empty or muted)")
+            QtWidgets.QMessageBox.warning(self, tr("Export"), tr("Nothing to export (voice tracks are empty or muted)"))
             return
         content = (min(c.start for t in voice for c in t.clips), max(c.end for t in voice for c in t.clips))
         dlg = ExportDialog(
@@ -1382,7 +1383,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             loop=self._loop_tuple(),
             markers=[(m.position, m.name) for m in self.timeline.markers.values()],
             default_dir=Path(self.settings.get_option("export", "last_dir", "") or (self.project_path.parent if self.project_path else Path.home())),
-            default_name=self.project_path.stem if self.project_path else "VOX export",
+            default_name=self.project_path.stem if self.project_path else tr("VOX export"),
             last_target=float(self.settings.get_option("export", "target_lufs", -23.0) or -23.0),
             last_format=self.settings.get_option("export", "format", "wav") or "wav",
         )
@@ -1424,19 +1425,20 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             if len(results) == 1:
                 r = results[0].report
                 text = (
-                    f"Saved to {results[0].path}\n\nLoudness: {r.integrated_lufs:.1f} LUFS (target {r.target_lufs:.0f})\n"
-                    f"True peak: {r.true_peak:.1f} dBTP\nLRA: {r.loudness_range:.1f} LU"
+                    tr("Saved to {path}\n\nLoudness: {lufs:.1f} LUFS (target {target:.0f})\nTrue peak: {tp:.1f} dBTP\n"
+                       "LRA: {lra:.1f} LU", path=results[0].path, lufs=r.integrated_lufs, target=r.target_lufs,
+                       tp=r.true_peak, lra=r.loudness_range)
                 )
             else:
                 lines = [f"{res.path.name}: {res.report.integrated_lufs:.1f} LUFS, {res.report.true_peak:.1f} dBTP" for res in results]
-                text = f"{len(results)} files in {results[0].path.parent}\n\n" + "\n".join(lines[:12])
-            QtWidgets.QMessageBox.information(self, "Export complete", text)
+                text = tr("{n} files in {folder}", n=len(results), folder=results[0].path.parent) + "\n\n" + "\n".join(lines[:12])
+            QtWidgets.QMessageBox.information(self, tr("Export complete"), text)
 
-        self._run_task(f"Exporting {len(jobs)} file(s)\u2026", work, done, determinate=True)
+        self._run_task(tr("Exporting {v1} file(s)…", v1=len(jobs)), work, done, determinate=True)
 
     def _run_task(self, label: str, fn: Callable, on_done: Callable, *, determinate: bool) -> None:
-        dlg = QtWidgets.QProgressDialog(label, "Cancel", 0, 1000 if determinate else 0, self)
-        dlg.setWindowTitle("VOX")
+        dlg = QtWidgets.QProgressDialog(label, tr("Cancel"), 0, 1000 if determinate else 0, self)
+        dlg.setWindowTitle(tr("VOX"))
         dlg.setWindowModality(QtCore.Qt.WindowModality.WindowModal)
         dlg.setMinimumDuration(300)
         task = _Task(fn, self)
@@ -1451,16 +1453,16 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         def failed(msg: str) -> None:
             finish()
             if msg != "cancelled":
-                QtWidgets.QMessageBox.critical(self, "VOX", msg)
+                QtWidgets.QMessageBox.critical(self, tr("VOX"), msg)
             else:
-                self._set_status("Cancelled")
+                self._set_status(tr("Cancelled"))
 
         def succeeded(result) -> None:
             finish()
             try:
                 on_done(result)
             except Exception as exc:
-                QtWidgets.QMessageBox.critical(self, "VOX", str(exc))
+                QtWidgets.QMessageBox.critical(self, tr("VOX"), str(exc))
 
         task.progressed.connect(lambda f: dlg.setValue(int(f * 1000)) if determinate else None)
         task.succeeded.connect(succeeded)
@@ -1474,7 +1476,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             try:
                 self._load_timeline(self.database)
             except Exception as exc:
-                QtWidgets.QMessageBox.warning(self, "Project", f"Could not load {self.project_path.name}: {exc}")
+                QtWidgets.QMessageBox.warning(self, tr("Project"), tr("Could not load {name}: {exc}", name=self.project_path.name, exc=exc))
 
     def _offer_autosave_recovery(self) -> None:
         if not self.autosaves:
@@ -1484,8 +1486,8 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return
         answer = QtWidgets.QMessageBox.question(
             self,
-            "Restore autosave",
-            f"An autosave is newer than the saved project:\n{latest.name}\n\nRestore it?",
+            tr("Restore autosave"),
+            tr("An autosave is newer than the saved project:\n{name}\n\nRestore it?", name=latest.name),
         )
         if answer != QtWidgets.QMessageBox.StandardButton.Yes:
             return
@@ -1495,7 +1497,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         finally:
             db.close()
         self._mark_dirty()
-        self._set_status(f"Restored {latest.name} — save to keep it")
+        self._set_status(tr("Restored {name} — save to keep it", name=latest.name))
 
     def _load_timeline(self, db: ProjectDatabase, base_dir: Optional[Path] = None) -> None:
         self.timeline = db.load_timeline(base_dir=base_dir)
@@ -1504,10 +1506,10 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._restore_video_from_project(db)
         if db.missing_files:
             QtWidgets.QMessageBox.warning(
-                self, "Missing audio",
-                f"{len(db.missing_files)} take file(s) not found (silence used instead):\n" + "\n".join(db.missing_files[:5]),
+                self, tr("Missing audio"),
+                tr("{v0} take file(s) not found (silence used instead):\n", v0=len(db.missing_files)) + "\n".join(db.missing_files[:5]),
             )
-        self._set_status(f"Opened {self.project_path.name if self.project_path else ''}")
+        self._set_status(tr("Opened {v1}", v1=self.project_path.name if self.project_path else ''))
 
     def _rebind_timeline(self) -> None:
         if self.engine.is_playing:
@@ -1562,7 +1564,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self.arrange_view.set_lips(track)
         self.video_panel.set_lip(track.value_at(self.transport.position) if track is not None else None)
         if track is None:
-            self.sync_panel.set_lips_status("Not analysed yet" if self.video_session.video_path else "Import the picture first", False)
+            self.sync_panel.set_lips_status(tr("Not analysed yet") if self.video_session.video_path else tr("Import the picture first"), False)
         else:
             face = float(track.face.mean()) * 100 if len(track.face) else 0.0
             self.sync_panel.set_lips_status(
@@ -1575,10 +1577,10 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
 
         video = self.video_session.video_path
         if not video or not Path(video).exists():
-            QtWidgets.QMessageBox.information(self, "Lips", "Import the picture first (Picture panel → Import video).")
+            QtWidgets.QMessageBox.information(self, tr("Lips"), tr("Import the picture first (Picture panel → Import video)."))
             return
         if not mouth.available():
-            QtWidgets.QMessageBox.warning(self, "Lips", "Lip reading needs the 'mediapipe' package and its face model.")
+            QtWidgets.QMessageBox.warning(self, tr("Lips"), tr("Lip reading needs the 'mediapipe' package and its face model."))
             return
         h = int(self.settings.get_option("video", "proxy_height", 540) or 540)
         source = existing_proxy(Path(video), self._proxy_dir(), h) or Path(video)  # the proxy decodes much faster
@@ -1593,9 +1595,9 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
 
         def done(track):
             self._set_lips(track)
-            self._set_status("Lips read — pink lane = mouth opening, white ticks = lips closing")
+            self._set_status(tr("Lips read — pink lane = mouth opening, white ticks = lips closing"))
 
-        self._run_task("Reading lips from the picture…", work, done, determinate=True)
+        self._run_task(tr("Reading lips from the picture…"), work, done, determinate=True)
 
     def _guide_audio(self, start: float, end: float) -> np.ndarray:
         """The guide (Picture Lock) track's audio over [start, end)."""
@@ -1634,12 +1636,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return None, None, None
         track = self.timeline.get_track(track_id)
         if track.is_guide:
-            QtWidgets.QMessageBox.information(self, "Sync", "Select the dub track (not the guide).")
+            QtWidgets.QMessageBox.information(self, tr("Sync"), tr("Select the dub track (not the guide)."))
             return None, None, None
         clip, _ = self._clip_at_playhead(track_id, fallback_first=False)
         take = clip.active_take() if clip else None
         if clip is None or take is None or not take.has_audio():
-            QtWidgets.QMessageBox.information(self, "Sync", "Put the playhead on a clip of the dub track.")
+            QtWidgets.QMessageBox.information(self, tr("Sync"), tr("Put the playhead on a clip of the dub track."))
             return None, None, None
         return track, clip, take
 
@@ -1656,9 +1658,9 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         if mode == MODE_SAME:
             if not has_voice:
                 QtWidgets.QMessageBox.information(
-                    self, "Align",
-                    "Word-by-word alignment needs the original voice on the guide track, but it is silent here.\n\n"
-                    "Use “Other language” and follow the lips instead.",
+                    self, tr("Align"),
+                    tr("Word-by-word alignment needs the original voice on the guide track, but it is silent here.\n\n"
+                    "Use “Other language” and follow the lips instead."),
                 )
                 return
         else:
@@ -1667,9 +1669,9 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             voice = activity(guide, sr)[:n_frames] if has_voice else None
             if reference == REF_LIPS and lips is None or reference != REF_LIPS and voice is None and lips is None:
                 QtWidgets.QMessageBox.information(
-                    self, "Align",
-                    "Nothing to follow: the guide track is silent and the lips have not been read yet.\n"
-                    "Sync tab → Read lips from the picture.",
+                    self, tr("Align"),
+                    tr("Nothing to follow: the guide track is silent and the lips have not been read yet.\n"
+                    "Sync tab → Read lips from the picture."),
                 )
                 return
             if reference == REF_LIPS or voice is None:
@@ -1693,12 +1695,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             self.arrange_view.set_sync_marks(clip.id, None)
             self._timeline_changed()
             self._set_status(
-                f"Aligned: moved up to {rep_.max_shift_ms:.0f} ms (avg {rep_.mean_shift_ms:.0f}), tempo {rep_.min_rate:.2f}–{rep_.max_rate:.2f}x — new take, original kept"
+                tr("Aligned: moved up to {max_shift_ms:.0f} ms (avg {mean_shift_ms:.0f}), tempo {min_rate:.2f}–{max_rate:.2f}x — new take, original kept", max_shift_ms=rep_.max_shift_ms, mean_shift_ms=rep_.mean_shift_ms, min_rate=rep_.min_rate, max_rate=rep_.max_rate)
             )
             QtCore.QTimer.singleShot(0, self.check_sync)
 
-        what = "word by word" if mode == MODE_SAME else "to the picture"
-        self._run_task(f"Aligning the take {what}…", work, done, determinate=True)
+        what = tr("word by word") if mode == MODE_SAME else tr("to the picture")
+        self._run_task(tr("Aligning the take {what}…", what=what), work, done, determinate=True)
 
     def check_sync(self) -> None:
         from app.lipsync.sync import ENV_RATE, measure_sync
@@ -1713,14 +1715,14 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         fps = self._video_fps
         if has_voice:
             phrases = measure_sync(dub, guide, sr, fps=fps)
-            against = "the original voice"
+            against = tr("the original voice")
         elif self._lips is not None:
             n = int(len(dub) / sr * ENV_RATE)
             env = self._lips.envelope(ENV_RATE, n, start=clip.start)
             phrases = measure_sync(dub, np.zeros(0, np.float32), sr, fps=fps, reference_env=env)
-            against = "the lips on screen"
+            against = tr("the lips on screen")
         else:
-            QtWidgets.QMessageBox.information(self, "Sync check", "No reference: the guide track is silent and the lips have not been read yet.")
+            QtWidgets.QMessageBox.information(self, tr("Sync check"), tr("No reference: the guide track is silent and the lips have not been read yet."))
             return
         from app.ui.transport_bar import timecode
 
@@ -1733,7 +1735,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self.sync_panel.set_phrases(rows, fps)
         self.inspector.setCurrentWidget(self.sync_panel)
         good = sum(1 for p in phrases if p.grade == "good")
-        self._set_status(f"Sync vs {against}: {good}/{len(phrases)} phrases within a frame")
+        self._set_status(tr("Sync vs {against}: {good}/{v5} phrases within a frame", against=against, good=good, v5=len(phrases)))
 
     def nudge_clip(self, frames: int) -> None:
         track_id = self._selected_track_id()
@@ -1741,7 +1743,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return
         clip, _ = self._clip_at_playhead(track_id, fallback_first=False)
         if clip is None:
-            self._set_status("Nudge: put the playhead on a clip of the selected track")
+            self._set_status(tr("Nudge: put the playhead on a clip of the selected track"))
             return
         dt = frames / max(1.0, self._video_fps)
         if clip.start + dt < 0:
@@ -1751,7 +1753,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         clip.end += dt
         self.arrange_view.set_sync_marks(clip.id, None)
         self._timeline_changed()
-        self._set_status(f"Clip moved {frames:+d} frame{'s' if abs(frames) != 1 else ''} ({dt * 1000:+.0f} ms)")
+        self._set_status(tr("Clip moved {frames:+d} frame{v3} ({v5:+.0f} ms)", frames=frames, v3='s' if abs(frames) != 1 else '', v5=dt * 1000))
 
     def _proxy_dir(self) -> Path:
         if self.project_path:
@@ -1778,14 +1780,14 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         try:
             self.autosaves.save_timeline(self.timeline)
         except Exception as exc:
-            self._set_status(f"Autosave failed: {exc}")
+            self._set_status(tr("Autosave failed: {exc}", exc=exc))
 
     def new_project(self) -> None:
         if not self._confirm_discard():
             return
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "New project — choose a name and folder", str(self._default_projects_dir() / "Untitled.voxproj"),
-            "VOX Project (*.voxproj)",
+            self, tr("New project — choose a name and folder"), str(self._default_projects_dir() / (tr("Untitled") + ".voxproj")),
+            tr("VOX project") + " (*.voxproj)",
         )
         if not path:
             return
@@ -1798,12 +1800,12 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._loop_in = self._loop_out = None
         self._loop_enabled = False
         self._update_loop_ui()
-        voice = self.timeline.add_track("Dialog" if self.mode == "adr" else "Voice", TRACK_COLORS[0])
+        voice = self.timeline.add_track(tr("Dialog") if self.mode == "adr" else tr("Voice"), TRACK_COLORS[0])
         voice.monitor_processed = True
         self._rebind_timeline()
         self._set_cues(CueList(), dirty=False)
         self.save_project()
-        self._set_status("New project")
+        self._set_status(tr("New project"))
 
     def _default_projects_dir(self) -> Path:
         return self.project_path.parent if self.project_path else Path.home()
@@ -1824,7 +1826,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             return
         if not path:
             path, _ = QtWidgets.QFileDialog.getOpenFileName(
-                self, "Open project", str(self._default_projects_dir()), "VOX Project (*.voxproj)"
+                self, tr("Open project"), str(self._default_projects_dir()), tr("VOX project") + " (*.voxproj)"
             )
             if not path:
                 return
@@ -1860,7 +1862,7 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         if not self.database or not self.project_path:
             return False
         if self.engine.is_recording:
-            self._set_status("Stop recording before saving")
+            self._set_status(tr("Stop recording before saving"))
             return False
         try:
             for track in self.timeline.tracks.values():
@@ -1873,18 +1875,18 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
                 {"mode": self.mode, "preset": self._current_preset, "panel": self.process_panel.export_state()},
             )
         except Exception as exc:
-            QtWidgets.QMessageBox.critical(self, "Save failed", str(exc))
+            QtWidgets.QMessageBox.critical(self, tr("Save failed"), str(exc))
             return False
         self._dirty = False
         self._update_title()
         remember_project(self.settings, self.project_path)
         if show_message:
-            self._set_status(f"Saved {self.project_path.name}")
+            self._set_status(tr("Saved {name}", name=self.project_path.name))
         return True
 
     def save_project_as(self) -> None:
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Save project as", str(self._default_projects_dir()), "VOX Project (*.voxproj)"
+            self, tr("Save project as"), str(self._default_projects_dir()), tr("VOX project") + " (*.voxproj)"
         )
         if not path:
             return
@@ -1893,13 +1895,13 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         self._switch_project(Path(path))
         # self-contained copy: takes that live in the old project's folder are copied along
         if self.save_project(show_message=False, collect=True):
-            self._set_status(f"Saved as {Path(path).name} (audio copied to {Path(path).stem}_audio)")
+            self._set_status(tr("Saved as {name} (audio copied to {stem}_audio)", name=Path(path).name, stem=Path(path).stem))
 
     def _fill_recent_menu(self) -> None:
         self.recent_menu.clear()
         paths = [p for p in recent_projects(self.settings) if p != self.project_path]
         if not paths:
-            self.recent_menu.addAction("(none)").setEnabled(False)
+            self.recent_menu.addAction(tr("(none)")).setEnabled(False)
         for p in paths:
             self.recent_menu.addAction(p.stem, lambda path=p: self.open_project(path))
 
@@ -1911,15 +1913,13 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
         audio_dir = audio_dir_for(self.project_path)
         files = unused_audio_files(self.timeline, audio_dir)
         if not files:
-            QtWidgets.QMessageBox.information(self, "Clean up", "No unused audio files.")
+            QtWidgets.QMessageBox.information(self, tr("Clean up"), tr("No unused audio files."))
             return
         size_mb = sum(f.stat().st_size for f in files) / 1e6
         answer = QtWidgets.QMessageBox.question(
             self,
-            "Clean up unused audio",
-            f"{len(files)} file(s), {size_mb:.1f} MB in {audio_dir.name} are not used by the project "
-            "(discarded takes, earlier recordings).\n\nDelete them? Undo history and older autosaves "
-            "will no longer be able to bring those takes back.",
+            tr("Clean up unused audio"),
+            tr("{v0} file(s), {size_mb:.1f} MB in {name} are not used by the project (discarded takes, earlier recordings).\n\nDelete them? Undo history and older autosaves will no longer be able to bring those takes back.", v0=len(files), size_mb=size_mb, name=audio_dir.name),
         )
         if answer != QtWidgets.QMessageBox.StandardButton.Yes:
             return
@@ -1930,15 +1930,15 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
                 removed += 1
             except OSError:
                 failed += 1  # still memory-mapped by an undo step: kept
-        self._set_status(f"Removed {removed} unused file(s)" + (f", {failed} still in use" if failed else ""))
+        self._set_status(tr("Removed {removed} unused file(s)", removed=removed) + (tr(", {failed} still in use", failed=failed) if failed else ""))
 
     def _confirm_discard(self) -> bool:
         if not self._dirty:
             return True
         answer = QtWidgets.QMessageBox.question(
             self,
-            "Unsaved changes",
-            "Save changes to the current project?",
+            tr("Unsaved changes"),
+            tr("Save changes to the current project?"),
             QtWidgets.QMessageBox.StandardButton.Save
             | QtWidgets.QMessageBox.StandardButton.Discard
             | QtWidgets.QMessageBox.StandardButton.Cancel,
@@ -1975,23 +1975,23 @@ class MainWindow(ScriptMixin, DeliveryMixin, QtWidgets.QMainWindow):
             try:
                 self.engine.configure(self._device_choice())
             except EngineError as exc:
-                QtWidgets.QMessageBox.warning(self, "Audio device", str(exc))
+                QtWidgets.QMessageBox.warning(self, tr("Audio device"), str(exc))
             self._update_device_label()
-            self._set_status("Preferences saved")
+            self._set_status(tr("Preferences saved"))
 
     def _choose_bitrate(self) -> None:
         bitrate, ok = QtWidgets.QInputDialog.getItem(
-            self, "MP3 Bitrate", "Select bitrate:", ["128", "160", "192", "256", "320"], 2, editable=False
+            self, tr("MP3 Bitrate"), tr("Select bitrate:"), ["128", "160", "192", "256", "320"], 2, editable=False
         )
         if ok:
             self.settings.set_option("audio", "mp3_bitrate", int(bitrate))
 
     def _choose_reference(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Reference for Match EQ", filter=REFERENCE_FILTER)
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Reference for Match EQ"), filter=REFERENCE_FILTER)
         if path:
             self.settings.set_option("processing", "reference_file", path)
             self._push_snapshot()
-            self._set_status(f"Reference: {Path(path).name}")
+            self._set_status(tr("Reference: {name}", name=Path(path).name))
 
     def show_quick_tour(self) -> None:
         from app.ui.quick_tour import QuickTour

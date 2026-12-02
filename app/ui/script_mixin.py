@@ -11,6 +11,7 @@ from app.cues import importers, karaoke
 from app.cues.model import STATUS_RECORDED, STATUS_TODO, Cue, CueList, character_color
 from app.ui.cue_panel import CueEditDialog
 from app.ui.video_panel import STREAMER_SEC
+from app.i18n import tr
 
 CUE_HANDLE_SEC = 0.5  # the loop around a line starts / ends this much before / after it
 UPCOMING_SEC = 2.5  # the next line appears (dimmed, with a countdown) this long before it starts
@@ -81,17 +82,17 @@ class ScriptMixin:
         from app.ui.script_import_dialog import ScriptImportDialog
 
         start_dir = str(self.project_path.parent) if self.project_path else str(Path.home())
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Import dubbing script", start_dir, importers.SCRIPT_FILTER)
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, tr("Import dubbing script"), start_dir, importers.SCRIPT_FILTER)
         if not path:
             return
         path = Path(path)
         try:
             table = importers.read_script(path)
         except Exception as exc:
-            QtWidgets.QMessageBox.warning(self, "Import script", f"Could not read {path.name}:\n{exc}")
+            QtWidgets.QMessageBox.warning(self, tr("Import script"), tr("Could not read {name}:\n{exc}", name=path.name, exc=exc))
             return
         if not table.rows:
-            QtWidgets.QMessageBox.information(self, "Import script", f"{path.name} has no lines")
+            QtWidgets.QMessageBox.information(self, tr("Import script"), tr("{name} has no lines", name=path.name))
             return
         duration = self._picture_duration()
         dlg = ScriptImportDialog(path, table, self._video_fps, duration, has_existing=bool(self.cues), parent=self)
@@ -105,7 +106,7 @@ class ScriptMixin:
         self._set_cues(new)
         self.inspector.setCurrentWidget(self.cue_panel)
         chars = len(new.characters())
-        self._set_status(f"Script: {len(new)} lines, {chars} characters — double-click a line to rehearse it")
+        self._set_status(tr("Script: {v1} lines, {chars} characters — double-click a line to rehearse it", v1=len(new), chars=chars))
 
     def _picture_duration(self) -> Optional[float]:
         for track in self.timeline.tracks.values():
@@ -117,17 +118,17 @@ class ScriptMixin:
         if not self.cues:
             return
         default = (self.project_path.parent / f"{self.project_path.stem}_lines.csv") if self.project_path else Path("lines.csv")
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export status report", str(default), "CSV (*.csv)")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Export status report"), str(default), "CSV (*.csv)")
         if not path:
             return
         importers.export_report(self.cues, Path(path))
-        self._set_status(f"Report saved: {Path(path).name}")
+        self._set_status(tr("Report saved: {name}", name=Path(path).name))
 
     def clear_script(self) -> None:
         if not self.cues:
             return
         if QtWidgets.QMessageBox.question(
-            self, "Remove script", "Remove the script and every line status from this project?\n(Recorded audio stays.)"
+            self, tr("Remove script"), tr("Remove the script and every line status from this project?\n(Recorded audio stays.)")
         ) != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         self._set_cues(CueList())
@@ -169,7 +170,7 @@ class ScriptMixin:
         self._seek_to(self._loop_in)
         self.arrange_view.reveal(self._loop_in, self._loop_out)
         self.toggle_playback()
-        self._set_status(f"Rehearsing line {cue.number} — * records it in cycle, P once")
+        self._set_status(tr("Rehearsing line {number} — * records it in cycle, P once", number=cue.number))
 
     def record_cue(self, uid: str) -> None:
         cue = self.cues.get(uid)
@@ -244,7 +245,7 @@ class ScriptMixin:
         cue = self.cues.get(uid)
         if cue is None:
             return
-        if QtWidgets.QMessageBox.question(self, "Delete line", f"Delete line {cue.number}?\n“{cue.text[:80]}”") \
+        if QtWidgets.QMessageBox.question(self, tr("Delete line"), tr("Delete line {number}?\n“{v3}”", number=cue.number, v3=cue.text[:80])) \
                 != QtWidgets.QMessageBox.StandardButton.Yes:
             return
         self.cues.remove(uid)

@@ -15,6 +15,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from app.timeline.model import Timeline, Track
 from app.ui import palette
 from app.ui.icons import pixmap
+from app.i18n import tr
 
 TRACK_HEADER_W = 184
 RULER_H = 34
@@ -355,7 +356,7 @@ class ArrangeCanvas(QtWidgets.QWidget):
                 painter.setPen(palette.qcolor("#ffffff"))
                 painter.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.Bold))
                 if box.width() > 50:
-                    painter.drawText(box.adjusted(8, 2, -4, 0), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop, "● REC")
+                    painter.drawText(box.adjusted(8, 2, -4, 0), QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop, tr("● REC"))
 
         # 5) cue lane and lip lane
         if self._cues_shown():
@@ -428,7 +429,7 @@ class ArrangeCanvas(QtWidgets.QWidget):
         if not tracks:
             painter.setPen(palette.qcolor(palette.TEXT_DIM))
             painter.setFont(QtGui.QFont("Segoe UI", 11))
-            painter.drawText(TRACK_HEADER_W + 24, top + 48, "Arm a track (R) and press Record — or import audio")
+            painter.drawText(TRACK_HEADER_W + 24, top + 48, tr("Arm a track (R) and press Record — or import audio"))
         painter.end()
 
     def _grid_step(self) -> float:
@@ -555,18 +556,18 @@ class ArrangeCanvas(QtWidgets.QWidget):
         painter.setPen(palette.qcolor(palette.TEXT_DIM))
         painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Bold))
         painter.drawText(QtCore.QRect(16, 0, TRACK_HEADER_W, RULER_H), QtCore.Qt.AlignmentFlag.AlignVCenter,
-                         f"TRACKS · {len(tracks)}")
+                         tr("TRACKS · {v1}", v1=len(tracks)))
         if self._cues_shown():
             painter.fillRect(0, RULER_H, TRACK_HEADER_W, CUE_H, palette.qcolor(palette.BG_PANEL))
             painter.drawPixmap(14, RULER_H + 7, pixmap("script", palette.TEXT_SECONDARY, 16))
             painter.setPen(palette.qcolor(palette.TEXT_SECONDARY))
             painter.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.DemiBold))
             st = self.cues.stats()
-            painter.drawText(38, RULER_H + 14, "Script")
+            painter.drawText(38, RULER_H + 14, tr("Script"))
             painter.setPen(palette.qcolor(palette.TEXT_DIM))
             painter.setFont(QtGui.QFont("Segoe UI", 7))
             who = f"{self.cue_filter} · " if self.cue_filter else ""
-            painter.drawText(38, RULER_H + 25, f"{who}{st['approved']}/{st['total']} approved")
+            painter.drawText(38, RULER_H + 25, tr("{who}{v1}/{v3} approved", who=who, v1=st['approved'], v3=st['total']))
             painter.setPen(palette.qcolor(palette.BORDER))
             painter.drawLine(0, RULER_H + CUE_H - 1, TRACK_HEADER_W, RULER_H + CUE_H - 1)
         if self._lips_shown():
@@ -575,11 +576,11 @@ class ArrangeCanvas(QtWidgets.QWidget):
             painter.drawPixmap(14, ly + 8, pixmap("lips", palette.ACCENT_LIPS, 16))
             painter.setPen(palette.qcolor(palette.TEXT_SECONDARY))
             painter.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.DemiBold))
-            painter.drawText(38, ly + 15, "Lip flaps")
+            painter.drawText(38, ly + 15, tr("Lip flaps"))
             painter.setPen(palette.qcolor(palette.TEXT_DIM))
             painter.setFont(QtGui.QFont("Segoe UI", 7))
             face = float(np.mean(self.lips.face)) * 100 if len(self.lips.face) else 0.0
-            painter.drawText(38, ly + 27, f"face {face:.0f}% · {len(self._closures)} closures")
+            painter.drawText(38, ly + 27, tr("face {face:.0f}% · {v3} closures", face=face, v3=len(self._closures)))
             painter.setPen(palette.qcolor(palette.BORDER))
             painter.drawLine(0, ly + LIP_H - 1, TRACK_HEADER_W, ly + LIP_H - 1)
         any_solo = any(t.solo for t in tracks)
@@ -604,11 +605,11 @@ class ArrangeCanvas(QtWidgets.QWidget):
             name_rect = QtCore.QRect(16, y0 + 9, TRACK_HEADER_W - 30, 16)
             painter.drawText(name_rect, QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
                              painter.fontMetrics().elidedText(track.name, QtCore.Qt.TextElideMode.ElideRight, name_rect.width()))
-            parts = ["guide" if track.is_guide else ("FX" if track.monitor_processed else "dry")]
+            parts = [tr("guide") if track.is_guide else (tr("FX") if track.monitor_processed else tr("dry"))]
             if track.plugins:
-                parts.append(f"{len([s for s in track.plugins if s.enabled])} inserts")
+                parts.append(tr("inserts: {n}", n=len([s for s in track.plugins if s.enabled])))
             if track.muted or (any_solo and not track.solo):
-                parts.append("silent")
+                parts.append(tr("silent"))
             painter.setPen(palette.qcolor(palette.TEXT_DIM))
             painter.setFont(QtGui.QFont("Segoe UI", 7))
             painter.drawText(16, y0 + 31, " · ".join(parts))
@@ -647,7 +648,7 @@ class ArrangeCanvas(QtWidgets.QWidget):
             painter.setFont(QtGui.QFont("Consolas", 7))
             label = "-inf" if track.volume_db <= FADER_MIN_DB else f"{track.volume_db:+.1f}"
             painter.drawText(QtCore.QRect(fr.right() + 6, fr.y(), 44, fr.height()),
-                             QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter, label + " dB")
+                             QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter, label + tr(" dB"))
         painter.setPen(palette.qcolor(palette.BORDER))
         painter.drawLine(TRACK_HEADER_W - 1, 0, TRACK_HEADER_W - 1, self.height())
         painter.restore()
@@ -686,7 +687,9 @@ class ArrangeCanvas(QtWidgets.QWidget):
         if box.width() > 36:
             painter.setPen(palette.qcolor("#0b0d12") if selected else palette.qcolor(palette.TEXT_PRIMARY))
             painter.setFont(QtGui.QFont("Segoe UI", 7, QtGui.QFont.Weight.Bold))
-            text = f"{track.name} · take {chr(ord('A') + active_idx % 26)}" + (f" of {len(takes)}" if len(takes) > 1 else "")
+            letter = chr(ord('A') + active_idx % 26)
+            text = (tr("{name} · take {letter} of {n}", name=track.name, letter=letter, n=len(takes)) if len(takes) > 1
+                    else tr("{name} · take {letter}", name=track.name, letter=letter))
             painter.drawText(label_rect.adjusted(7, 0, -4, 0), QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
                              painter.fontMetrics().elidedText(text, QtCore.Qt.TextElideMode.ElideRight, int(label_rect.width() - 10)))
         # take lanes + waveforms
@@ -744,7 +747,7 @@ class ArrangeCanvas(QtWidgets.QWidget):
                 if mx1 - mx0 > 44 and grade != "good":
                     painter.setPen(palette.qcolor(colors.get(grade, palette.TEXT_DIM)))
                     painter.drawText(QtCore.QRectF(mx0 + 2, box.bottom() - 17, mx1 - mx0, 12),
-                                     QtCore.Qt.AlignmentFlag.AlignLeft, f"{off:+.0f} ms")
+                                     QtCore.Qt.AlignmentFlag.AlignLeft, tr("{off:+.0f} ms", off=off))
         painter.restore()
         painter.setOpacity(1.0)
 

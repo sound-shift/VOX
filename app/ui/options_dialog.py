@@ -5,38 +5,40 @@ from PySide6 import QtCore, QtWidgets
 
 from app.settings.storage import DEFAULT_HOTKEYS, SettingsStorage
 from app.ui.theme import tidy_form
+from app.i18n import tr
 
-DEFAULT_LABEL = "(system default)"
+DEFAULT_LABEL = tr("(system default)")
 
 
 class OptionsDialog(QtWidgets.QDialog):
     def __init__(self, settings: SettingsStorage, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         self.settings = settings
-        self.setWindowTitle("VOX Preferences")
-        self.resize(560, 460)
+        self.setWindowTitle(tr("VOX Preferences"))
+        self.resize(700, 480)
         self._devices = None
         self._build_ui()
 
     def _build_ui(self) -> None:
         layout = QtWidgets.QVBoxLayout(self)
         tabs = QtWidgets.QTabWidget(self)
-        tabs.addTab(self._build_audio_tab(), "Audio")
-        tabs.addTab(self._build_media_tab(), "Plugins && Video")
+        tabs.addTab(self._build_interface_tab(), tr("Interface"))
+        tabs.addTab(self._build_audio_tab(), tr("Audio"))
+        tabs.addTab(self._build_media_tab(), tr("Plugins && Video"))
 
         autosave_tab = QtWidgets.QWidget()
         autosave_layout = QtWidgets.QFormLayout(autosave_tab)
         self.spin_interval = QtWidgets.QSpinBox()
         self.spin_interval.setRange(30, 3600)
-        self.spin_interval.setSuffix(" sec")
+        self.spin_interval.setSuffix(tr(" sec"))
         self.spin_interval.setValue(int(self.settings.get_option("autosave", "interval_sec", 300)))
         self.spin_slots = QtWidgets.QSpinBox()
         self.spin_slots.setRange(5, 20)
         self.spin_slots.setValue(int(self.settings.get_option("autosave", "slots", 5)))
-        autosave_layout.addRow("Autosave interval", self.spin_interval)
-        autosave_layout.addRow("Autosave slots", self.spin_slots)
+        autosave_layout.addRow(tr("Autosave interval"), self.spin_interval)
+        autosave_layout.addRow(tr("Autosave slots"), self.spin_slots)
         tidy_form(autosave_layout)
-        tabs.addTab(autosave_tab, "Autosave")
+        tabs.addTab(autosave_tab, tr("Autosave"))
 
         hotkeys_tab = QtWidgets.QWidget()
         hotkeys_scroll = QtWidgets.QScrollArea()
@@ -46,11 +48,11 @@ class OptionsDialog(QtWidgets.QDialog):
         bindings = self.settings.hotkey_bindings()
         for action, default in DEFAULT_HOTKEYS.items():
             edit = QtWidgets.QLineEdit(bindings.get(action, default))
-            hotkeys_layout.addRow(action.replace("_", " ").title(), edit)
+            hotkeys_layout.addRow(tr(action.replace("_", " ").title()), edit)
             self._hotkey_edits[action] = edit
         tidy_form(hotkeys_layout)
         hotkeys_scroll.setWidget(hotkeys_tab)
-        tabs.addTab(hotkeys_scroll, "Hotkeys")
+        tabs.addTab(hotkeys_scroll, tr("Hotkeys"))
 
         layout.addWidget(tabs)
         buttons = QtWidgets.QDialogButtonBox(
@@ -71,11 +73,11 @@ class OptionsDialog(QtWidgets.QDialog):
 
             self._devices = list_devices()
         except Exception as exc:  # no PortAudio / sounddevice
-            form.addRow(QtWidgets.QLabel(f"Audio devices unavailable: {exc}"))
+            form.addRow(QtWidgets.QLabel(tr("Audio devices unavailable: {exc}", exc=exc)))
             self._devices = {"hostapis": [], "inputs": [], "outputs": []}
 
         self.combo_api = QtWidgets.QComboBox()
-        self.combo_api.addItem("Auto (WASAPI on Windows)", "auto")
+        self.combo_api.addItem(tr("Auto (WASAPI on Windows)"), "auto")
         for api in self._devices["hostapis"]:
             self.combo_api.addItem(api, api)
         idx = self.combo_api.findData(get("hostapi", "auto"))
@@ -88,54 +90,54 @@ class OptionsDialog(QtWidgets.QDialog):
         self._select(self.combo_out, get("output_device"))
 
         self.combo_latency = QtWidgets.QComboBox()
-        self.combo_latency.addItem("Safe — 512 samples (fewer dropouts)", "high")
-        self.combo_latency.addItem("Low — 256 samples", "low")
-        self.combo_latency.addItem("Lowest — 128 samples (ASIO, for hearing yourself)", "lowest")
+        self.combo_latency.addItem(tr("Safe — 512 samples (fewer dropouts)"), "high")
+        self.combo_latency.addItem(tr("Low — 256 samples"), "low")
+        self.combo_latency.addItem(tr("Lowest — 128 samples (ASIO, for hearing yourself)"), "lowest")
         self.combo_latency.setCurrentIndex(max(0, self.combo_latency.findData(get("latency", "high"))))
 
         self.spin_offset = QtWidgets.QDoubleSpinBox()
         self.spin_offset.setRange(-200.0, 200.0)
         self.spin_offset.setDecimals(1)
-        self.spin_offset.setSuffix(" ms")
+        self.spin_offset.setSuffix(tr(" ms"))
         self.spin_offset.setValue(float(get("latency_offset_ms", 0.0)))
         self.spin_offset.setToolTip(
-            "Fine-tune recording alignment. Positive = recordings land earlier.\n"
-            "VOX already compensates the latency the driver reports."
+            tr("Fine-tune recording alignment. Positive = recordings land earlier.\n"
+            "VOX already compensates the latency the driver reports.")
         )
 
         self.spin_preroll = QtWidgets.QDoubleSpinBox()
         self.spin_preroll.setRange(0.0, 10.0)
         self.spin_preroll.setSingleStep(0.5)
-        self.spin_preroll.setSuffix(" s")
+        self.spin_preroll.setSuffix(tr(" sec"))
         self.spin_preroll.setValue(float(get("preroll_sec", 3.0)))
-        self.spin_preroll.setToolTip("Playback starts this much before the record point so you hear the cue")
+        self.spin_preroll.setToolTip(tr("Playback starts this much before the record point so you hear the cue"))
 
         self.spin_postroll = QtWidgets.QDoubleSpinBox()
         self.spin_postroll.setRange(0.0, 5.0)
         self.spin_postroll.setSingleStep(0.25)
-        self.spin_postroll.setSuffix(" s")
+        self.spin_postroll.setSuffix(tr(" sec"))
         self.spin_postroll.setValue(float(get("postroll_sec", 0.5)))
 
         self.spin_channel = QtWidgets.QSpinBox()
         self.spin_channel.setRange(1, 64)
         self.spin_channel.setValue(int(get("input_channel", 1) or 1))
-        self.spin_channel.setToolTip("Which input of the interface the microphone is plugged into (1 = first)")
+        self.spin_channel.setToolTip(tr("Which input of the interface the microphone is plugged into (1 = first)"))
 
-        self.chk_beeps = QtWidgets.QCheckBox("Count-in beeps before recording (heard only in headphones)")
+        self.chk_beeps = QtWidgets.QCheckBox(tr("Count-in beeps before recording (heard only in headphones)"))
         self.chk_beeps.setChecked(bool(get("countdown_beeps", True)))
 
-        form.addRow("Driver", self.combo_api)
-        form.addRow("Microphone", self.combo_in)
-        form.addRow("Input channel", self.spin_channel)
-        form.addRow("Output", self.combo_out)
-        form.addRow("Buffer", self.combo_latency)
-        form.addRow("Record offset", self.spin_offset)
-        form.addRow("Pre-roll", self.spin_preroll)
-        form.addRow("Post-roll (punch)", self.spin_postroll)
+        form.addRow(tr("Driver"), self.combo_api)
+        form.addRow(tr("Microphone"), self.combo_in)
+        form.addRow(tr("Input channel"), self.spin_channel)
+        form.addRow(tr("Output"), self.combo_out)
+        form.addRow(tr("Buffer"), self.combo_latency)
+        form.addRow(tr("Record offset"), self.spin_offset)
+        form.addRow(tr("Pre-roll"), self.spin_preroll)
+        form.addRow(tr("Post-roll (punch)"), self.spin_postroll)
         form.addRow(self.chk_beeps)
         asio_hint = QtWidgets.QLabel(
-            "Tip: pick “ASIO” as the driver for the lowest latency with an audio interface. "
-            "ASIO drivers usually allow one app at a time."
+            tr("Tip: pick “ASIO” as the driver for the lowest latency with an audio interface. "
+            "ASIO drivers usually allow one app at a time.")
         )
         asio_hint.setWordWrap(True)
         asio_hint.setStyleSheet("color: #8a8f98; font-size: 10px;")
@@ -143,24 +145,44 @@ class OptionsDialog(QtWidgets.QDialog):
         tidy_form(form)
         return tab
 
+    def _build_interface_tab(self) -> QtWidgets.QWidget:
+        from app.i18n import LANGUAGES, current
+
+        tab = QtWidgets.QWidget()
+        form = QtWidgets.QFormLayout(tab)
+        self.combo_lang = QtWidgets.QComboBox()
+        self.combo_lang.addItem(tr("Same as Windows"), "auto")
+        for code, name in LANGUAGES.items():
+            self.combo_lang.addItem(name, code)
+        saved = self.settings.get_option("ui", "language", "auto") or "auto"
+        self.combo_lang.setCurrentIndex(max(0, self.combo_lang.findData(saved)))
+        self._lang_before = saved
+        form.addRow(tr("Language"), self.combo_lang)
+        note = QtWidgets.QLabel(tr("Takes effect the next time VOX starts. Now: {name}.", name=LANGUAGES[current()]))
+        note.setWordWrap(True)
+        note.setObjectName("hint")
+        form.addRow(note)
+        tidy_form(form)
+        return tab
+
     def _build_media_tab(self) -> QtWidgets.QWidget:
         tab = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(tab)
         self.edit_vst_dirs = QtWidgets.QPlainTextEdit()
-        self.edit_vst_dirs.setPlaceholderText("Extra VST3 folders, one per line")
+        self.edit_vst_dirs.setPlaceholderText(tr("Extra VST3 folders, one per line"))
         self.edit_vst_dirs.setPlainText("\n".join(self.settings.get_option("plugins", "extra_dirs", []) or []))
         self.edit_vst_dirs.setFixedHeight(70)
         from app.plugins.host import default_plugin_dirs, pedalboard_available
 
         std = ", ".join(str(d) for d in default_plugin_dirs()) or "—"
-        status = "VST3 hosting ready" if pedalboard_available() else "VST3 hosting needs the 'pedalboard' package"
-        info = QtWidgets.QLabel(f"{status}. Always scanned: {std}")
+        status = tr("VST3 hosting ready") if pedalboard_available() else tr("VST3 hosting needs the 'pedalboard' package")
+        info = QtWidgets.QLabel(tr("{status}. Always scanned: {std}", status=status, std=std))
         info.setWordWrap(True)
         info.setStyleSheet("color: #8a8f98; font-size: 10px;")
-        form.addRow("VST3 folders", self.edit_vst_dirs)
+        form.addRow(tr("VST3 folders"), self.edit_vst_dirs)
         form.addRow(info)
 
-        self.chk_proxy = QtWidgets.QCheckBox("Play video through a lightweight proxy (smooth scrubbing)")
+        self.chk_proxy = QtWidgets.QCheckBox(tr("Play video through a lightweight proxy (smooth scrubbing)"))
         self.chk_proxy.setChecked(bool(self.settings.get_option("video", "use_proxy", True)))
         self.combo_proxy = QtWidgets.QComboBox()
         for h in (360, 540, 720):
@@ -168,7 +190,7 @@ class OptionsDialog(QtWidgets.QDialog):
         idx = self.combo_proxy.findData(int(self.settings.get_option("video", "proxy_height", 540) or 540))
         self.combo_proxy.setCurrentIndex(max(0, idx))
         form.addRow(self.chk_proxy)
-        form.addRow("Proxy size", self.combo_proxy)
+        form.addRow(tr("Proxy size"), self.combo_proxy)
         tidy_form(form)
         return tab
 
@@ -214,6 +236,10 @@ class OptionsDialog(QtWidgets.QDialog):
         s.set_option("video", "proxy_height", self.combo_proxy.currentData())
         s.set_option("autosave", "interval_sec", self.spin_interval.value())
         s.set_option("autosave", "slots", self.spin_slots.value())
+        lang = self.combo_lang.currentData()
+        s.set_option("ui", "language", lang)
+        if lang != self._lang_before:
+            QtWidgets.QMessageBox.information(self, tr("Language"), tr("Restart VOX to switch the interface language."))
         for action, edit in self._hotkey_edits.items():
             s.set_hotkey(action, edit.text().strip() or DEFAULT_HOTKEYS[action])
         self.accept()

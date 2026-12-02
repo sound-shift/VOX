@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from app.ui import palette
 from app.ui.icons import icon, pixmap
 from app.ui.transport_bar import timecode
+from app.i18n import tr
 
 STREAMER_SEC = 2.0  # a streamer crosses the picture in the 2 s before the line starts
 
@@ -68,7 +69,7 @@ class _Overlay(QtWidgets.QGraphicsObject):
             p.drawEllipse(QtCore.QPointF(box.left() + 14, box.center().y()), 4, 4)
             p.setPen(QtGui.QColor("#ffffff"))
             p.setFont(QtGui.QFont("Segoe UI", 8, QtGui.QFont.Weight.Black))
-            p.drawText(box.adjusted(18, 0, 0, 0), QtCore.Qt.AlignmentFlag.AlignCenter, "REC")
+            p.drawText(box.adjusted(18, 0, 0, 0), QtCore.Qt.AlignmentFlag.AlignCenter, tr("REC"))
         if self.cue is not None:
             self._paint_cue(p, r)
         if self.lip is not None:
@@ -140,7 +141,7 @@ class _Overlay(QtWidgets.QGraphicsObject):
             p.setFont(name_font)
             label = name
             if upcoming and cue.get("countdown") is not None:
-                label = (name + "   " if name else "") + f"IN {cue['countdown']:.1f} s"
+                label = (name + "   " if name else "") + tr("IN {t:.1f} s", t=cue['countdown'])
             p.setPen(color if not upcoming else QtGui.QColor(255, 255, 255, 150))
             p.drawText(QtCore.QRectF(box.left() + pad, ty - 2, box.width() - pad * 2, name_h),
                        QtCore.Qt.AlignmentFlag.AlignHCenter | QtCore.Qt.AlignmentFlag.AlignTop, label)
@@ -204,11 +205,11 @@ class VideoPanel(QtWidgets.QFrame):
         header = QtWidgets.QHBoxLayout()
         ic = QtWidgets.QLabel()
         ic.setPixmap(pixmap("film", palette.TEXT_DIM, 16))
-        title = QtWidgets.QLabel("PICTURE")
+        title = QtWidgets.QLabel(tr("PICTURE"))
         title.setObjectName("sectionTitle")
         self.lbl_time = QtWidgets.QLabel("")
         self.lbl_time.setStyleSheet(f"color: {palette.TEXT_DIM}; font-family: Consolas, monospace; font-size: 11px;")
-        self.lbl_file = QtWidgets.QLabel("No video loaded")
+        self.lbl_file = QtWidgets.QLabel(tr("No video loaded"))
         self.lbl_file.setStyleSheet(
             f"color: {palette.TEXT_SECONDARY}; font-size: 11px; background: {palette.BG_RAISED};"
             f" border: 1px solid {palette.BORDER}; border-radius: 10px; padding: 2px 10px;"
@@ -219,7 +220,7 @@ class VideoPanel(QtWidgets.QFrame):
         header.addWidget(self.lbl_time)
         header.addStretch(1)
         header.addWidget(self.lbl_file)
-        self.btn_import = QtWidgets.QPushButton("Import video")
+        self.btn_import = QtWidgets.QPushButton(tr("Import video"))
         self.btn_import.setIcon(icon("film", "#ffffff", 16))
         self.btn_import.setObjectName("primaryBtn")
         self.btn_import.clicked.connect(self.importRequested.emit)
@@ -238,8 +239,8 @@ class VideoPanel(QtWidgets.QFrame):
         ph_icon.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         ph_icon.setStyleSheet("border: none; background: transparent;")
         ph_text = QtWidgets.QLabel(
-            "Drop in the picture you are dubbing\n"
-            "VOX plays it in sync, reads the lips and shows streamers before every line."
+            tr("Drop in the picture you are dubbing\n"
+            "VOX plays it in sync, reads the lips and shows streamers before every line.")
         )
         ph_text.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         ph_text.setWordWrap(True)
@@ -276,7 +277,7 @@ class VideoPanel(QtWidgets.QFrame):
             self._stack.addWidget(self._view)
         except Exception:
             self.overlay = _Overlay()
-            fallback = QtWidgets.QLabel("Video preview needs PySide6 QtMultimedia.\nADR audio still works via the Picture Lock track.")
+            fallback = QtWidgets.QLabel(tr("Video preview needs PySide6 QtMultimedia.\nADR audio still works via the Picture Lock track."))
             fallback.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
             self._stack.addWidget(fallback)
 
@@ -327,7 +328,7 @@ class VideoPanel(QtWidgets.QFrame):
 
     def clear(self) -> None:
         self._path = None
-        self.lbl_file.setText("No video loaded")
+        self.lbl_file.setText(tr("No video loaded"))
         self.set_lip(None)
         if self._player is not None:
             self._player.stop()

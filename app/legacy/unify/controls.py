@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Optional
 from PySide6 import QtWidgets, QtGui, QtCore
 import math
+from app.i18n import tr
 
 
 class ArcDial(QtWidgets.QDial):
@@ -168,14 +169,14 @@ class EqPreview(QtWidgets.QWidget):
         fc_x = x_of_f(self._bass_fc)
         p.fillRect(QtCore.QRectF(r.left(), r.top(), fc_x - r.left(), r.height()), QtGui.QColor(45, 212, 191, 26))
         p.setPen(QtGui.QPen(QtGui.QColor("#2dd4bf"), 2)); p.drawLine(fc_x, r.bottom() - 10, fc_x, r.bottom())
-        p.setPen(QtGui.QPen(QtGui.QColor("#2dd4bf"), 2)); p.drawText(fc_x + 4, r.bottom() - 2, f"+{self._bass_max:.1f} dB")
+        p.setPen(QtGui.QPen(QtGui.QColor("#2dd4bf"), 2)); p.drawText(fc_x + 4, r.bottom() - 2, tr("+{bass_max:.1f} dB", bass_max=self._bass_max))
 
         p.setPen(QtGui.QPen(QtGui.QColor("#ff8a4c"), 2.5)); p.drawLine(QtCore.QPointF(r.left(), y_low), QtCore.QPointF(r.right(), y_high))
 
         p.setPen(QtGui.QPen(QtGui.QColor("#9aa3b2")))
-        p.drawText(r.adjusted(6, 6, -6, -6), QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft, f"Match weight: {int(round(self._weight * 100))}%")
+        p.drawText(r.adjusted(6, 6, -6, -6), QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft, tr("Match weight: {v1}%", v1=int(round(self._weight * 100))))
         p.setPen(QtGui.QPen(QtGui.QColor("#5b6475")))
         axis = QtCore.QRect(r.left(), r.bottom() + 4, r.width(), 16)
-        p.drawText(axis, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, "20 Hz")
-        p.drawText(axis, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, "20 kHz")
+        p.drawText(axis, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, tr("20 Hz"))
+        p.drawText(axis, QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter, tr("20 kHz"))
         p.end()

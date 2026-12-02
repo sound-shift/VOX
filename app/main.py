@@ -10,14 +10,12 @@ os.environ.setdefault("SD_ENABLE_ASIO", "1")
 
 from PySide6 import QtCore, QtWidgets  # noqa: E402
 
+from app import i18n  # noqa: E402
 from app.dsp.workflows import get_workflow  # noqa: E402
 from app.settings.storage import SettingsStorage  # noqa: E402
 from app.timeline.model import TRACK_GUIDE  # noqa: E402
-from app.ui.main_window import MainWindow  # noqa: E402
 from app.ui.palette import TRACK_COLORS  # noqa: E402
-from app.ui.quick_tour import maybe_show_tour  # noqa: E402
-from app.ui.start_screen import StartScreen, remember_project  # noqa: E402
-from app.ui.theme import ThemeManager  # noqa: E402
+# UI modules are imported in main(), after the interface language is set: some build texts at import time
 
 
 def projects_dir() -> Path:
@@ -31,13 +29,14 @@ def default_project_path() -> Path:
     return projects_dir() / "Default.voxproj"
 
 
-def add_default_tracks(window: MainWindow, mode: str) -> None:
+def add_default_tracks(window, mode: str) -> None:
+    tr = i18n.tr
     if mode == "adr":
-        window.timeline.add_track("Dialog", TRACK_COLORS[0]).monitor_processed = True
-        window.timeline.add_track("Picture Lock", TRACK_COLORS[2], kind=TRACK_GUIDE)
+        window.timeline.add_track(tr("Dialog"), TRACK_COLORS[0]).monitor_processed = True
+        window.timeline.add_track(tr("Picture Lock"), TRACK_COLORS[2], kind=TRACK_GUIDE)
     else:
-        window.timeline.add_track("Voice", TRACK_COLORS[0]).monitor_processed = True
-        window.timeline.add_track("Room Tone", TRACK_COLORS[1])
+        window.timeline.add_track(tr("Voice"), TRACK_COLORS[0]).monitor_processed = True
+        window.timeline.add_track(tr("Room Tone"), TRACK_COLORS[1])
     window.arrange_view.refresh()
     window._undo.reset(window.timeline)
     window._on_track_selected(next(iter(window.timeline.tracks)))
@@ -51,8 +50,16 @@ def main() -> int:
         from PySide6 import QtGui
 
         app.setWindowIcon(QtGui.QIcon(str(icon)))
-    ThemeManager().apply(app, font_point_size=10)
     settings = SettingsStorage(Path.home() / ".vox")
+    i18n.set_language(settings.get_option("ui", "language", "auto"))
+    i18n.install_qt_translations(app)
+
+    from app.ui.main_window import MainWindow
+    from app.ui.quick_tour import maybe_show_tour
+    from app.ui.start_screen import StartScreen, remember_project
+    from app.ui.theme import ThemeManager
+
+    ThemeManager().apply(app, font_point_size=10)
     start = StartScreen(settings, default_dir=projects_dir())
     if start.exec() != QtWidgets.QDialog.DialogCode.Accepted:
         return 0

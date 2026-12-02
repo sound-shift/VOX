@@ -4,6 +4,7 @@ from __future__ import annotations
 from PySide6 import QtCore, QtWidgets
 
 from app.ui import palette
+from app.i18n import tr
 
 PAGES = [
     (
@@ -59,7 +60,7 @@ PAGES = [
 class QuickTour(QtWidgets.QDialog):
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("VOX — Quick tour")
+        self.setWindowTitle(tr("VOX — Quick tour"))
         self.setMinimumWidth(480)
         self._index = 0
         self._build_ui()
@@ -67,11 +68,11 @@ class QuickTour(QtWidgets.QDialog):
     def _build_ui(self) -> None:
         layout = QtWidgets.QVBoxLayout(self)
         layout.setSpacing(16)
-        self.title = QtWidgets.QLabel(PAGES[0][0])
+        self.title = QtWidgets.QLabel(tr(PAGES[0][0]))
         self.title.setStyleSheet(
             f"color: {palette.TEXT_PRIMARY}; font-size: 16px; font-weight: 700;"
         )
-        self.body = QtWidgets.QLabel(PAGES[0][1])
+        self.body = QtWidgets.QLabel(tr(PAGES[0][1]))
         self.body.setWordWrap(True)
         self.body.setStyleSheet(f"color: {palette.TEXT_SECONDARY}; font-size: 12px;")
         self.dots = QtWidgets.QLabel(" ".join(["●"] + ["○"] * (len(PAGES) - 1)))
@@ -84,9 +85,9 @@ class QuickTour(QtWidgets.QDialog):
         layout.addWidget(self.dots)
 
         row = QtWidgets.QHBoxLayout()
-        self.btn_skip = QtWidgets.QPushButton("Skip")
-        self.btn_back = QtWidgets.QPushButton("Back")
-        self.btn_next = QtWidgets.QPushButton("Next")
+        self.btn_skip = QtWidgets.QPushButton(tr("Skip"))
+        self.btn_back = QtWidgets.QPushButton(tr("Back"))
+        self.btn_next = QtWidgets.QPushButton(tr("Next"))
         self.btn_back.setEnabled(False)
         self.btn_skip.clicked.connect(self.reject)
         self.btn_back.clicked.connect(self._back)
@@ -99,13 +100,13 @@ class QuickTour(QtWidgets.QDialog):
 
     def _update_page(self) -> None:
         title, body = PAGES[self._index]
-        self.title.setText(title)
-        self.body.setText(body)
+        self.title.setText(tr(title))
+        self.body.setText(tr(body))
         dots = ["○"] * len(PAGES)
         dots[self._index] = "●"
         self.dots.setText(" ".join(dots))
         self.btn_back.setEnabled(self._index > 0)
-        self.btn_next.setText("Done" if self._index == len(PAGES) - 1 else "Next")
+        self.btn_next.setText(tr("Done") if self._index == len(PAGES) - 1 else tr("Next"))
 
     def _back(self) -> None:
         if self._index > 0:

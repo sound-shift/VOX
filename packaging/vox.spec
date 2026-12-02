@@ -19,6 +19,7 @@ binaries += collect_dynamic_libs("mediapipe")  # lip reading (tasks C API)
 datas = [
     (str(ROOT / "app" / "ui" / "vox.png"), "app/ui"),
     (str(ROOT / "app" / "ui" / "assets"), "app/ui/assets"),  # stylesheet arrows and check marks
+    (str(ROOT / "app" / "i18n"), "app/i18n"),  # interface translations (uk, ru)
     (str(ROOT / "app" / "lipsync" / "models" / "face_landmarker.task"), "app/lipsync/models"),
 ]
 datas += collect_data_files("_sounddevice_data")
@@ -44,7 +45,7 @@ a = Analysis(  # noqa: F821
         "app.lipsync.mouth", "app.lipsync.align", "app.lipsync.sync",
         "mediapipe.tasks.python.vision.face_landmarker", "PySide6.QtSvg",
         "app.cues.model", "app.cues.importers", "app.cues.karaoke", "openpyxl",
-        "app.export.bwf", "app.export.delivery", *collect_submodules("aaf2"),
+        "app.export.bwf", "app.export.delivery", "app.i18n", *collect_submodules("aaf2"),
     ],
     excludes=excludes,
     noarchive=False,

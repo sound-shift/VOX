@@ -10,6 +10,7 @@ from app.dsp.presets import PRESETS, VoicePreset
 from app.dsp.workflows import WorkflowConfig
 from app.legacy.unify.controls import EqPreview, Knob
 from app.ui import palette
+from app.i18n import tr
 
 
 @dataclass
@@ -65,131 +66,133 @@ class ProcessPanel(QtWidgets.QWidget):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
-        title = QtWidgets.QLabel("CHANNEL STRIP")
+        title = QtWidgets.QLabel(tr("CHANNEL STRIP"))
         title.setObjectName("sectionTitle")
         layout.addWidget(title)
 
         # ---- Magic / Advanced
         mode_row = QtWidgets.QHBoxLayout()
         mode_row.setSpacing(0)
-        self.btn_magic = QtWidgets.QPushButton("Magic")
-        self.btn_advanced = QtWidgets.QPushButton("Advanced")
+        self.btn_magic = QtWidgets.QPushButton(tr("Magic"))
+        self.btn_advanced = QtWidgets.QPushButton(tr("Advanced"))
         self._mode_group = QtWidgets.QButtonGroup(self)
         for btn in (self.btn_magic, self.btn_advanced):
             btn.setCheckable(True)
             self._mode_group.addButton(btn)
             mode_row.addWidget(btn)
-        self.btn_magic.setToolTip("One knob: preset + how much clean-up. VOX sets the details.")
-        self.btn_advanced.setToolTip("Every stage of the chain on its own knob")
+        self.btn_magic.setToolTip(tr("One knob: preset + how much clean-up. VOX sets the details."))
+        self.btn_advanced.setToolTip(tr("Every stage of the chain on its own knob"))
         layout.addLayout(mode_row)
 
-        self.magic_group = QtWidgets.QGroupBox("Magic")
+        self.magic_group = QtWidgets.QGroupBox(tr("Magic"))
         magic_layout = QtWidgets.QVBoxLayout(self.magic_group)
         self.combo_preset = QtWidgets.QComboBox()
+        self.combo_preset.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_preset.setMinimumContentsLength(8)
         for key, preset in PRESETS.items():
-            self.combo_preset.addItem(preset.name, key)
+            self.combo_preset.addItem(tr(preset.name), key)
         magic_layout.addWidget(self.combo_preset)
-        self.knob_magic = Knob("Clean-up", 0.0, 100.0, 1.0, "%", 50.0)
+        self.knob_magic = Knob(tr("Clean-up"), 0.0, 100.0, 1.0, "%", 50.0)
         self.knob_magic.setFixedWidth(120)
-        self.knob_magic.setToolTip("0% = just EQ and loudness, 100% = strong denoise, de-reverb and isolation")
+        self.knob_magic.setToolTip(tr("0% = just EQ and loudness, 100% = strong denoise, de-reverb and isolation"))
         magic_layout.addWidget(self.knob_magic, alignment=QtCore.Qt.AlignmentFlag.AlignHCenter)
-        hint = QtWidgets.QLabel("Switch to Advanced to fine-tune what Magic set.")
+        hint = QtWidgets.QLabel(tr("Switch to Advanced to fine-tune what Magic set."))
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {palette.TEXT_DIM}; font-size: 10px;")
         magic_layout.addWidget(hint)
         layout.addWidget(self.magic_group)
 
-        eq_group = QtWidgets.QGroupBox("Match EQ")
+        eq_group = QtWidgets.QGroupBox(tr("Match EQ"))
         eq_layout = QtWidgets.QVBoxLayout(eq_group)
         self.preview = EqPreview(body)
         eq_layout.addWidget(self.preview)
-        self.knob_match = Knob("Match", 0.0, 100.0, 1.0, "%", 100.0)
+        self.knob_match = Knob(tr("Match"), 0.0, 100.0, 1.0, "%", 100.0)
         self.knob_match.setFixedWidth(120)
         eq_layout.addWidget(self.knob_match, alignment=QtCore.Qt.AlignmentFlag.AlignHCenter)
-        self.btn_picture_ref = QtWidgets.QPushButton("Use Picture Lock as Reference")
-        self.btn_picture_ref.setToolTip("ADR: match dialog EQ to on-screen audio")
+        self.btn_picture_ref = QtWidgets.QPushButton(tr("Use Picture Lock as Reference"))
+        self.btn_picture_ref.setToolTip(tr("ADR: match dialog EQ to on-screen audio"))
         eq_layout.addWidget(self.btn_picture_ref)
         layout.addWidget(eq_group)
 
-        noise_group = QtWidgets.QGroupBox("Noise Print")
+        noise_group = QtWidgets.QGroupBox(tr("Noise Print"))
         noise_layout = QtWidgets.QVBoxLayout(noise_group)
-        self.lbl_noise = QtWidgets.QLabel("No profile captured")
+        self.lbl_noise = QtWidgets.QLabel(tr("No profile captured"))
         self.lbl_noise.setStyleSheet(f"color: {palette.TEXT_DIM}; font-size: 10px;")
         self.lbl_noise.setWordWrap(True)
         noise_layout.addWidget(self.lbl_noise)
-        self.btn_capture_noise = QtWidgets.QPushButton("Capture @ Playhead")
-        self.btn_capture_noise.setToolTip("Move playhead to a noise-only moment (0.5 s), then capture")
+        self.btn_capture_noise = QtWidgets.QPushButton(tr("Capture @ Playhead"))
+        self.btn_capture_noise.setToolTip(tr("Move playhead to a noise-only moment (0.5 s), then capture"))
         noise_layout.addWidget(self.btn_capture_noise)
-        self.chk_use_profile = QtWidgets.QCheckBox("Use noise profile")
+        self.chk_use_profile = QtWidgets.QCheckBox(tr("Use noise profile"))
         self.chk_use_profile.setChecked(True)
         noise_layout.addWidget(self.chk_use_profile)
         row_noise = QtWidgets.QHBoxLayout()
-        self.knob_denoise = Knob("Reduce", 0.0, 24.0, 1.0, " dB", 12.0)
-        self.knob_floor = Knob("Floor", -60.0, -20.0, 1.0, " dB", -42.0)
-        self.knob_sensitivity = Knob("Sens", 0.0, 100.0, 1.0, "%", 50.0)
+        self.knob_denoise = Knob(tr("Reduce"), 0.0, 24.0, 1.0, tr(" dB"), 12.0)
+        self.knob_floor = Knob(tr("Floor"), -60.0, -20.0, 1.0, tr(" dB"), -42.0)
+        self.knob_sensitivity = Knob(tr("Sens"), 0.0, 100.0, 1.0, "%", 50.0)
         for knob in (self.knob_denoise, self.knob_floor, self.knob_sensitivity):
             knob.setFixedWidth(88)
             row_noise.addWidget(knob)
         noise_layout.addLayout(row_noise)
         layout.addWidget(noise_group)
 
-        iso_group = QtWidgets.QGroupBox("Voice Isolation")
+        iso_group = QtWidgets.QGroupBox(tr("Voice Isolation"))
         iso_layout = QtWidgets.QVBoxLayout(iso_group)
-        self.knob_isolation = Knob("Isolate", 0.0, 100.0, 1.0, "%", 0.0)
+        self.knob_isolation = Knob(tr("Isolate"), 0.0, 100.0, 1.0, "%", 0.0)
         self.knob_isolation.setFixedWidth(120)
-        self.knob_isolation.setToolTip("Live heuristic isolation (heard immediately, adds ~90 ms monitor delay)")
+        self.knob_isolation.setToolTip(tr("Live heuristic isolation (heard immediately, adds ~90 ms monitor delay)"))
         iso_layout.addWidget(self.knob_isolation, alignment=QtCore.Qt.AlignmentFlag.AlignHCenter)
         from app.dsp.ml_separation import demucs_available, demucs_status_message
 
-        self.btn_isolate_offline = QtWidgets.QPushButton("Isolate take → new take")
+        self.btn_isolate_offline = QtWidgets.QPushButton(tr("Isolate take → new take"))
         self.btn_isolate_offline.setToolTip(
-            "Offline voice extraction of the active take at the playhead.\n"
-            "Creates a new take (the original stays in the take lanes)."
+            tr("Offline voice extraction of the active take at the playhead.\n"
+            "Creates a new take (the original stays in the take lanes).")
         )
         iso_layout.addWidget(self.btn_isolate_offline)
-        self.chk_ml = QtWidgets.QCheckBox("Use Demucs (ML) for offline isolation")
+        self.chk_ml = QtWidgets.QCheckBox(tr("Use Demucs (ML) for offline isolation"))
         self.chk_ml.setToolTip(demucs_status_message())
         self.chk_ml.setEnabled(demucs_available())
         self.chk_ml.setChecked(demucs_available())
         if not demucs_available():
-            self.chk_ml.setText("Demucs: install requirements-ml.txt")
+            self.chk_ml.setText(tr("Demucs: install requirements-ml.txt"))
         iso_layout.addWidget(self.chk_ml)
         layout.addWidget(iso_group)
 
-        proc_group = QtWidgets.QGroupBox("Dynamics")
+        proc_group = QtWidgets.QGroupBox(tr("Dynamics"))
         proc_layout = QtWidgets.QVBoxLayout(proc_group)
         row = QtWidgets.QHBoxLayout()
-        self.knob_tilt = Knob("Tilt", -6.0, 6.0, 0.5, " dB/oct", -1.5)
-        self.knob_dereverb = Knob("Deverb", 0.0, 100.0, 1.0, "%", 35.0)
+        self.knob_tilt = Knob(tr("Tilt"), -6.0, 6.0, 0.5, tr(" dB/oct"), -1.5)
+        self.knob_dereverb = Knob(tr("Deverb"), 0.0, 100.0, 1.0, "%", 35.0)
         for knob in (self.knob_tilt, self.knob_dereverb):
             knob.setFixedWidth(120)
             row.addWidget(knob)
         proc_layout.addLayout(row)
-        self.chk_gate = QtWidgets.QCheckBox("Noise gate")
+        self.chk_gate = QtWidgets.QCheckBox(tr("Noise gate"))
         proc_layout.addWidget(self.chk_gate)
         layout.addWidget(proc_group)
 
         self._advanced_groups = [eq_group, noise_group, iso_group, proc_group]
 
         # ---- VST3 inserts
-        plug_group = QtWidgets.QGroupBox("Plug-ins (VST3)")
+        plug_group = QtWidgets.QGroupBox(tr("Plug-ins (VST3)"))
         plug_layout = QtWidgets.QVBoxLayout(plug_group)
         self.list_plugins = QtWidgets.QListWidget()
         self.list_plugins.setFixedHeight(92)
-        self.list_plugins.setToolTip("Inserts after the channel strip. Checkbox = on/off, double-click = open editor")
+        self.list_plugins.setToolTip(tr("Inserts after the channel strip. Checkbox = on/off, double-click = open editor"))
         plug_layout.addWidget(self.list_plugins)
         prow = QtWidgets.QHBoxLayout()
         self.btn_plug_add = QtWidgets.QPushButton("+")
-        self.btn_plug_edit = QtWidgets.QPushButton("Edit")
+        self.btn_plug_edit = QtWidgets.QPushButton(tr("Edit"))
         self.btn_plug_up = QtWidgets.QPushButton("\u2191")
         self.btn_plug_down = QtWidgets.QPushButton("\u2193")
         self.btn_plug_remove = QtWidgets.QPushButton("\u2013")
         for b, tip in (
-            (self.btn_plug_add, "Add a VST3 plug-in"),
-            (self.btn_plug_edit, "Open the plug-in window"),
-            (self.btn_plug_up, "Move up"),
-            (self.btn_plug_down, "Move down"),
-            (self.btn_plug_remove, "Remove"),
+            (self.btn_plug_add, tr("Add a VST3 plug-in")),
+            (self.btn_plug_edit, tr("Open the plug-in window")),
+            (self.btn_plug_up, tr("Move up")),
+            (self.btn_plug_down, tr("Move down")),
+            (self.btn_plug_remove, tr("Remove")),
         ):
             b.setToolTip(tip)
             if b is not self.btn_plug_edit:
@@ -199,28 +202,30 @@ class ProcessPanel(QtWidgets.QWidget):
         plug_layout.addLayout(prow)
         layout.addWidget(plug_group)
 
-        out_group = QtWidgets.QGroupBox("Monitor")
+        out_group = QtWidgets.QGroupBox(tr("Monitor"))
         out_layout = QtWidgets.QVBoxLayout(out_group)
-        self.btn_monitor = QtWidgets.QPushButton("Monitor Processed")
+        self.btn_monitor = QtWidgets.QPushButton(tr("Monitor Processed"))
         self.btn_monitor.setCheckable(True)
-        self.btn_monitor.setToolTip("Hear the selected track through the chain in real time (knobs act immediately)")
-        self.btn_bypass = QtWidgets.QPushButton("Bypass FX")
+        self.btn_monitor.setToolTip(tr("Hear the selected track through the chain in real time (knobs act immediately)"))
+        self.btn_bypass = QtWidgets.QPushButton(tr("Bypass FX"))
         self.btn_bypass.setCheckable(True)
-        self.btn_reset = QtWidgets.QPushButton("Reset Preset")
+        self.btn_reset = QtWidgets.QPushButton(tr("Reset Preset"))
         out_layout.addWidget(self.btn_monitor)
         out_layout.addWidget(self.btn_bypass)
         out_layout.addWidget(self.btn_reset)
         mic_row = QtWidgets.QHBoxLayout()
-        mic_row.addWidget(QtWidgets.QLabel("Hear mic"))
+        mic_row.addWidget(QtWidgets.QLabel(tr("Hear mic")))
         self.combo_input_monitor = QtWidgets.QComboBox()
-        self.combo_input_monitor.addItem("Off", "off")
-        self.combo_input_monitor.addItem("Direct", "direct")
-        self.combo_input_monitor.addItem("Processed", "processed")
+        self.combo_input_monitor.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_input_monitor.setMinimumContentsLength(8)
+        self.combo_input_monitor.addItem(tr("Off"), "off")
+        self.combo_input_monitor.addItem(tr("Direct"), "direct")
+        self.combo_input_monitor.addItem(tr("Processed"), "processed")
         self.combo_input_monitor.setToolTip(
-            "Hear yourself in the headphones while a track is armed.\n"
+            tr("Hear yourself in the headphones while a track is armed.\n"
             "Processed = channel EQ, dynamics and zero-latency plug-ins of the armed track.\n"
             "Denoise / isolation / de-reverb need look-ahead: they are applied on playback and export.\n"
-            "Use headphones, and the ASIO driver with a small buffer for the shortest delay."
+            "Use headphones, and the ASIO driver with a small buffer for the shortest delay.")
         )
         mic_row.addWidget(self.combo_input_monitor, stretch=1)
         out_layout.addLayout(mic_row)
@@ -407,10 +412,10 @@ class ProcessPanel(QtWidgets.QWidget):
 
     def set_noise_profile_status(self, duration_sec: Optional[float]) -> None:
         if duration_sec is None:
-            self.lbl_noise.setText("No profile captured")
+            self.lbl_noise.setText(tr("No profile captured"))
             self.lbl_noise.setStyleSheet(f"color: {palette.TEXT_DIM}; font-size: 10px;")
         else:
-            self.lbl_noise.setText(f"Profile OK — {duration_sec:.2f}s captured")
+            self.lbl_noise.setText(tr("Profile OK — {duration_sec:.2f}s captured", duration_sec=duration_sec))
             self.lbl_noise.setStyleSheet(f"color: {palette.ACCENT_PLAY}; font-size: 10px;")
 
     def set_input_monitor(self, mode: str, note: str = "") -> None:

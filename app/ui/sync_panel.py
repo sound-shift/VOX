@@ -8,6 +8,7 @@ from PySide6 import QtCore, QtWidgets
 from app.ui import palette
 from app.ui.icons import icon, pixmap
 from app.ui.theme import tidy_form
+from app.i18n import tr
 
 MODE_SAME = "same"  # ADR: same words as the guide -> word-by-word alignment
 MODE_OTHER = "other"  # translation: fit phrases to lips / original phrasing
@@ -66,30 +67,30 @@ class SyncPanel(QtWidgets.QWidget):
         lay.setSpacing(12)
 
         # ---- picture lips
-        card, c = _card("Lips on screen", "lips")
-        self.lbl_lips = QtWidgets.QLabel("Not analysed yet")
+        card, c = _card(tr("Lips on screen"), "lips")
+        self.lbl_lips = QtWidgets.QLabel(tr("Not analysed yet"))
         self.lbl_lips.setWordWrap(True)
         self.lbl_lips.setStyleSheet(f"color: {palette.TEXT_SECONDARY};")
         c.addWidget(self.lbl_lips)
-        self.btn_analyse = QtWidgets.QPushButton("Read lips from the picture")
+        self.btn_analyse = QtWidgets.QPushButton(tr("Read lips from the picture"))
         self.btn_analyse.setIcon(icon("lips", palette.ACCENT_LIPS, 16))
         c.addWidget(self.btn_analyse)
-        self.chk_lips = QtWidgets.QCheckBox("Show lip flaps on the timeline")
+        self.chk_lips = QtWidgets.QCheckBox(tr("Show lip flaps on the timeline"))
         self.chk_lips.setChecked(True)
         c.addWidget(self.chk_lips)
-        self.chk_streamers = QtWidgets.QCheckBox("Streamers before every take")
+        self.chk_streamers = QtWidgets.QCheckBox(tr("Streamers before every take"))
         self.chk_streamers.setChecked(True)
-        self.chk_streamers.setToolTip("A white band sweeps across the picture and flashes on the frame where the line starts")
+        self.chk_streamers.setToolTip(tr("A white band sweeps across the picture and flashes on the frame where the line starts"))
         c.addWidget(self.chk_streamers)
-        c.addWidget(_hint("Runs on this computer (Google MediaPipe). White ticks on the timeline = lips closing (p, b, m) — the hardest sync points."))
+        c.addWidget(_hint(tr("Runs on this computer (Google MediaPipe). White ticks on the timeline = lips closing (p, b, m) — the hardest sync points.")))
         lay.addWidget(card)
 
         # ---- align
-        card, c = _card("Auto-align take", "align")
+        card, c = _card(tr("Auto-align take"), "align")
         seg = QtWidgets.QHBoxLayout()
         seg.setSpacing(0)
-        self.btn_same = QtWidgets.QPushButton("Same language")
-        self.btn_other = QtWidgets.QPushButton("Other language")
+        self.btn_same = QtWidgets.QPushButton(tr("Same language"))
+        self.btn_other = QtWidgets.QPushButton(tr("Other language"))
         self.btn_same.setObjectName("segLeft")
         self.btn_other.setObjectName("segRight")
         self._mode = QtWidgets.QButtonGroup(self)
@@ -98,16 +99,18 @@ class SyncPanel(QtWidgets.QWidget):
             self._mode.addButton(b)
             seg.addWidget(b)
         self.btn_same.setChecked(True)
-        self.btn_same.setToolTip("ADR: the actor says the same words as the guide — every syllable is matched (like VocALign)")
-        self.btn_other.setToolTip("Dubbing from another language: phrases are moved and gently stretched (0.75x–1.33x) to start and stop with the mouths")
+        self.btn_same.setToolTip(tr("ADR: the actor says the same words as the guide — every syllable is matched (like VocALign)"))
+        self.btn_other.setToolTip(tr("Dubbing from another language: phrases are moved and gently stretched (0.75x–1.33x) to start and stop with the mouths"))
         c.addLayout(seg)
         form = QtWidgets.QFormLayout()
         form.setSpacing(6)
         self.combo_ref = QtWidgets.QComboBox()
-        self.combo_ref.addItem("Original voice (guide track)", REF_VOICE)
-        self.combo_ref.addItem("Lips on screen", REF_LIPS)
-        self.combo_ref.addItem("Voice + lips", REF_BOTH)
-        form.addRow("Follow", self.combo_ref)
+        self.combo_ref.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_ref.setMinimumContentsLength(8)
+        self.combo_ref.addItem(tr("Original voice (guide track)"), REF_VOICE)
+        self.combo_ref.addItem(tr("Lips on screen"), REF_LIPS)
+        self.combo_ref.addItem(tr("Voice + lips"), REF_BOTH)
+        form.addRow(tr("Follow"), self.combo_ref)
         self.slider_strength = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
         self.slider_strength.setRange(30, 100)
         self.slider_strength.setValue(100)
@@ -115,19 +118,19 @@ class SyncPanel(QtWidgets.QWidget):
         srow = QtWidgets.QHBoxLayout()
         srow.addWidget(self.slider_strength, 1)
         srow.addWidget(self.lbl_strength)
-        form.addRow("Strength", srow)
+        form.addRow(tr("Strength"), srow)
         c.addLayout(tidy_form(form))
-        self.btn_align = QtWidgets.QPushButton("Align clip at playhead")
+        self.btn_align = QtWidgets.QPushButton(tr("Align clip at playhead"))
         self.btn_align.setObjectName("primaryBtn")
         self.btn_align.setIcon(icon("align", "#ffffff", 16))
         c.addWidget(self.btn_align)
-        c.addWidget(_hint("Creates a new take; the original stays in the take lanes. Pitch and voice are untouched — only timing changes."))
+        c.addWidget(_hint(tr("Creates a new take; the original stays in the take lanes. Pitch and voice are untouched — only timing changes.")))
         lay.addWidget(card)
 
         # ---- check
-        card, c = _card("Sync check", "check")
+        card, c = _card(tr("Sync check"), "check")
         row = QtWidgets.QHBoxLayout()
-        self.btn_check = QtWidgets.QPushButton("Check clip at playhead")
+        self.btn_check = QtWidgets.QPushButton(tr("Check clip at playhead"))
         self.btn_check.setIcon(icon("check", palette.SYNC_GOOD, 16))
         row.addWidget(self.btn_check, 1)
         c.addLayout(row)
@@ -138,26 +141,24 @@ class SyncPanel(QtWidgets.QWidget):
         self.list_phrases.setMinimumHeight(140)
         c.addWidget(self.list_phrases)
         legend = QtWidgets.QLabel(
-            f"<span style='color:{palette.SYNC_GOOD}'>●</span> ≤ 1 frame &nbsp; "
-            f"<span style='color:{palette.SYNC_CLOSE}'>●</span> ≤ 3 frames &nbsp; "
-            f"<span style='color:{palette.SYNC_OFF}'>●</span> off"
+            tr("<span style='color:{SYNC_GOOD}'>●</span> ≤ 1 frame &nbsp; <span style='color:{SYNC_CLOSE}'>●</span> ≤ 3 frames &nbsp; <span style='color:{SYNC_OFF}'>●</span> off", SYNC_GOOD=palette.SYNC_GOOD, SYNC_CLOSE=palette.SYNC_CLOSE, SYNC_OFF=palette.SYNC_OFF)
         )
         legend.setStyleSheet(f"color: {palette.TEXT_DIM}; font-size: 10px;")
         c.addWidget(legend)
         lay.addWidget(card)
 
         # ---- nudge
-        card, c = _card("Nudge clip", "nudge_right")
+        card, c = _card(tr("Nudge clip"), "nudge_right")
         row = QtWidgets.QHBoxLayout()
-        self.btn_back = QtWidgets.QPushButton(" 1 frame")
+        self.btn_back = QtWidgets.QPushButton(tr(" 1 frame"))
         self.btn_back.setIcon(icon("nudge_left", palette.TEXT_PRIMARY, 16))
-        self.btn_fwd = QtWidgets.QPushButton("1 frame ")
+        self.btn_fwd = QtWidgets.QPushButton(tr("1 frame "))
         self.btn_fwd.setIcon(icon("nudge_right", palette.TEXT_PRIMARY, 16))
         self.btn_fwd.setLayoutDirection(QtCore.Qt.LayoutDirection.RightToLeft)
         row.addWidget(self.btn_back)
         row.addWidget(self.btn_fwd)
         c.addLayout(row)
-        c.addWidget(_hint("Moves the clip at the playhead on the selected track by one video frame. Alt+← / Alt+→"))
+        c.addWidget(_hint(tr("Moves the clip at the playhead on the selected track by one video frame. Alt+← / Alt+→")))
         lay.addWidget(card)
         lay.addStretch(1)
 
@@ -193,7 +194,7 @@ class SyncPanel(QtWidgets.QWidget):
     # ------------------------------------------------------------------ state
     def set_lips_status(self, text: str, ready: bool) -> None:
         self.lbl_lips.setText(text)
-        self.btn_analyse.setText("Read lips again" if ready else "Read lips from the picture")
+        self.btn_analyse.setText(tr("Read lips again") if ready else tr("Read lips from the picture"))
 
     def set_phrases(self, rows: List[tuple], fps: float) -> None:
         """rows: [(abs_start_sec, offset_ms, frames, grade, timecode_text)]"""
@@ -201,22 +202,21 @@ class SyncPanel(QtWidgets.QWidget):
         counts = {"good": 0, "close": 0, "off": 0}
         for start, off, frames, grade, tc in rows:
             counts[grade] = counts.get(grade, 0) + 1
-            direction = "late" if off > 0 else "early"
-            text = f"{tc}   {off:+.0f} ms  ({frames:.1f} fr {direction})" if grade != "good" else f"{tc}   in sync  ({off:+.0f} ms)"
+            direction = tr("late") if off > 0 else tr("early")
+            text = (tr("{tc}   {off:+.0f} ms  ({frames:.1f} fr {direction})", tc=tc, off=off, frames=frames, direction=direction)
+                    if grade != "good" else tr("{tc}   in sync  ({off:+.0f} ms)", tc=tc, off=off))
             item = QtWidgets.QListWidgetItem(text)
             item.setIcon(icon("record", GRADE_COLORS.get(grade, palette.TEXT_DIM), 10))
             item.setData(QtCore.Qt.ItemDataRole.UserRole, float(start))
-            item.setToolTip("Click to jump there")
+            item.setToolTip(tr("Click to jump there"))
             self.list_phrases.addItem(item)
         total = sum(counts.values())
         if total:
             self.lbl_summary.setText(
-                f"<b style='color:{palette.SYNC_GOOD}'>{counts['good']}</b> in sync · "
-                f"<b style='color:{palette.SYNC_CLOSE}'>{counts['close']}</b> close · "
-                f"<b style='color:{palette.SYNC_OFF}'>{counts['off']}</b> off  of {total} phrases"
+                tr("<b style='color:{SYNC_GOOD}'>{v3}</b> in sync · <b style='color:{SYNC_CLOSE}'>{v7}</b> close · <b style='color:{SYNC_OFF}'>{v11}</b> off  of {total} phrases", SYNC_GOOD=palette.SYNC_GOOD, v3=counts['good'], SYNC_CLOSE=palette.SYNC_CLOSE, v7=counts['close'], SYNC_OFF=palette.SYNC_OFF, v11=counts['off'], total=total)
             )
         else:
-            self.lbl_summary.setText("No phrases found in this clip")
+            self.lbl_summary.setText(tr("No phrases found in this clip"))
 
     def clear_phrases(self) -> None:
         self.list_phrases.clear()
@@ -233,10 +233,10 @@ class Inspector(QtWidgets.QTabWidget):
         self.setMaximumWidth(380)
         self.setDocumentMode(True)
         self.setStyleSheet(f"QTabWidget {{ background: {palette.BG_PANEL}; border-left: 1px solid {palette.BORDER}; }}")
-        self.addTab(sound, icon("sliders", palette.TEXT_SECONDARY, 16), "Sound")
-        self.addTab(sync, icon("lips", palette.TEXT_SECONDARY, 16), "Sync")
+        self.addTab(sound, icon("sliders", palette.TEXT_SECONDARY, 16), tr("Sound"))
+        self.addTab(sync, icon("lips", palette.TEXT_SECONDARY, 16), tr("Sync"))
         if script is not None:
-            self.addTab(script, icon("script", palette.TEXT_SECONDARY, 16), "Script")
+            self.addTab(script, icon("script", palette.TEXT_SECONDARY, 16), tr("Script"))
 
 
 __all__ = ["SyncPanel", "Inspector", "MODE_SAME", "MODE_OTHER", "REF_VOICE", "REF_LIPS", "REF_BOTH"]

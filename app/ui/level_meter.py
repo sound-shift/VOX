@@ -7,6 +7,7 @@ import time
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from app.ui import palette
+from app.i18n import tr
 
 MIN_DB = -60.0
 
@@ -20,7 +21,7 @@ class LevelMeter(QtWidgets.QWidget):
         self._hold_time = 0.0
         self._clipped = False
         self.setFixedSize(170, 16)
-        self.setToolTip(f"{label} level (dBFS). Red LED = clipping — click to reset")
+        self.setToolTip(tr("{label} level (dBFS). Red LED = clipping — click to reset", label=label))
 
     def set_peak(self, peak: float) -> None:
         db = 20.0 * math.log10(peak) if peak > 1e-6 else MIN_DB

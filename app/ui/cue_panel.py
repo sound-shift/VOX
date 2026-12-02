@@ -11,11 +11,12 @@ from app.cues.model import (
 from app.ui import palette
 from app.ui.icons import icon, pixmap
 from app.ui.theme import tidy_form
+from app.i18n import tr
 
 UID_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
 ROW_H = 66
 
-STATUS_LABEL = {STATUS_TODO: "To do", STATUS_RECORDED: "Recorded", STATUS_APPROVED: "Approved"}
+STATUS_LABEL = {STATUS_TODO: tr("To do"), STATUS_RECORDED: tr("Recorded"), STATUS_APPROVED: tr("Approved")}
 STATUS_COLOR = {STATUS_TODO: palette.TEXT_DIM, STATUS_RECORDED: palette.SYNC_CLOSE, STATUS_APPROVED: palette.SYNC_GOOD}
 
 
@@ -132,7 +133,7 @@ class CuePanel(QtWidgets.QWidget):
         lay.setSpacing(8)
 
         head = QtWidgets.QHBoxLayout()
-        title = QtWidgets.QLabel("SCRIPT")
+        title = QtWidgets.QLabel(tr("SCRIPT"))
         title.setObjectName("sectionTitle")
         self.lbl_source = QtWidgets.QLabel("")
         self.lbl_source.setObjectName("hint")
@@ -140,17 +141,17 @@ class CuePanel(QtWidgets.QWidget):
         head.addWidget(self.lbl_source, 1)
         self.btn_more = QtWidgets.QToolButton()
         self.btn_more.setText("⋯")
-        self.btn_more.setToolTip("More")
+        self.btn_more.setToolTip(tr("More"))
         self.btn_more.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         self.btn_more.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
         self.btn_more.setFixedSize(32, 26)
         menu = QtWidgets.QMenu(self.btn_more)
-        menu.addAction("Import script…", self.importRequested.emit)
-        menu.addAction("Add line at loop / playhead", self.addRequested.emit)
+        menu.addAction(tr("Import script…"), self.importRequested.emit)
+        menu.addAction(tr("Add line at loop / playhead"), self.addRequested.emit)
         menu.addSeparator()
-        menu.addAction("Export status report (CSV)…", self.reportRequested.emit)
+        menu.addAction(tr("Export status report (CSV)…"), self.reportRequested.emit)
         menu.addSeparator()
-        menu.addAction("Remove script…", self.clearRequested.emit)
+        menu.addAction(tr("Remove script…"), self.clearRequested.emit)
         self.btn_more.setMenu(menu)
         head.addWidget(self.btn_more)
         lay.addLayout(head)
@@ -169,14 +170,14 @@ class CuePanel(QtWidgets.QWidget):
         ic.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         ic.setStyleSheet("border: none;")
         msg = QtWidgets.QLabel(
-            "Load the dubbing script: subtitles (SRT, VTT) or a cue sheet (Excel, CSV).\n\n"
+            tr("Load the dubbing script: subtitles (SRT, VTT) or a cue sheet (Excel, CSV).\n\n"
             "Every line gets its place on the timeline, its text runs over the picture, "
-            "and you record the film line by line."
+            "and you record the film line by line.")
         )
         msg.setWordWrap(True)
         msg.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
         msg.setStyleSheet(f"color: {palette.TEXT_SECONDARY}; border: none;")
-        self.btn_import = QtWidgets.QPushButton(" Import script")
+        self.btn_import = QtWidgets.QPushButton(tr(" Import script"))
         self.btn_import.setObjectName("primaryBtn")
         self.btn_import.setIcon(icon("import", "#ffffff", 16))
         self.btn_import.clicked.connect(self.importRequested.emit)
@@ -205,16 +206,18 @@ class CuePanel(QtWidgets.QWidget):
         filt = QtWidgets.QHBoxLayout()
         filt.setSpacing(6)
         self.combo_char = QtWidgets.QComboBox()
-        self.combo_char.setToolTip("Show the lines of one character (the actor in the booth)")
+        self.combo_char.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_char.setMinimumContentsLength(8)
+        self.combo_char.setToolTip(tr("Show the lines of one character (the actor in the booth)"))
         self.combo_char.currentIndexChanged.connect(self._apply_filter)
-        self.chk_todo = QtWidgets.QCheckBox("To do")
-        self.chk_todo.setToolTip("Hide lines that are already approved")
+        self.chk_todo = QtWidgets.QCheckBox(tr("To do"))
+        self.chk_todo.setToolTip(tr("Hide lines that are already approved"))
         self.chk_todo.toggled.connect(self._apply_filter)
         filt.addWidget(self.combo_char, 1)
         filt.addWidget(self.chk_todo)
         bl.addLayout(filt)
         self.search = QtWidgets.QLineEdit()
-        self.search.setPlaceholderText("Search the script…")
+        self.search.setPlaceholderText(tr("Search the script…"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._apply_filter)
         bl.addWidget(self.search)
@@ -239,22 +242,22 @@ class CuePanel(QtWidgets.QWidget):
         nav.setSpacing(6)
         self.btn_prev = QtWidgets.QPushButton()
         self.btn_prev.setIcon(icon("nudge_left", palette.TEXT_PRIMARY, 16))
-        self.btn_prev.setToolTip("Previous line (Page Up)")
+        self.btn_prev.setToolTip(tr("Previous line (Page Up)"))
         self.btn_prev.clicked.connect(lambda: self.stepRequested.emit(-1))
         self.btn_next = QtWidgets.QPushButton()
         self.btn_next.setIcon(icon("nudge_right", palette.TEXT_PRIMARY, 16))
-        self.btn_next.setToolTip("Next line (Page Down)")
+        self.btn_next.setToolTip(tr("Next line (Page Down)"))
         self.btn_next.clicked.connect(lambda: self.stepRequested.emit(1))
         for b in (self.btn_prev, self.btn_next):
             b.setFixedWidth(40)
-        self.btn_record = QtWidgets.QPushButton(" Record line")
+        self.btn_record = QtWidgets.QPushButton(tr(" Record line"))
         self.btn_record.setObjectName("primaryBtn")
         self.btn_record.setIcon(icon("record!", "#ffffff", 14))
-        self.btn_record.setToolTip("Loop the selected line and record it once with pre-roll (like P)")
+        self.btn_record.setToolTip(tr("Loop the selected line and record it once with pre-roll (like P)"))
         self.btn_record.clicked.connect(self._record_selected)
         self.btn_ok = QtWidgets.QPushButton()
         self.btn_ok.setIcon(icon("check", palette.SYNC_GOOD, 16))
-        self.btn_ok.setToolTip("Approve the selected line")
+        self.btn_ok.setToolTip(tr("Approve the selected line"))
         self.btn_ok.setFixedWidth(40)
         self.btn_ok.clicked.connect(self._approve_selected)
         nav.addWidget(self.btn_prev)
@@ -262,7 +265,7 @@ class CuePanel(QtWidgets.QWidget):
         nav.addWidget(self.btn_ok)
         nav.addWidget(self.btn_next)
         bl.addLayout(nav)
-        self.chk_overlay = QtWidgets.QCheckBox("Text over the picture")
+        self.chk_overlay = QtWidgets.QCheckBox(tr("Text over the picture"))
         self.chk_overlay.setChecked(True)
         self.chk_overlay.toggled.connect(self.overlayToggled.emit)
         bl.addWidget(self.chk_overlay)
@@ -284,7 +287,7 @@ class CuePanel(QtWidgets.QWidget):
         self.combo_char.blockSignals(True)
         keep = self.combo_char.currentData()
         self.combo_char.clear()
-        self.combo_char.addItem("All characters", None)
+        self.combo_char.addItem(tr("All characters"), None)
         for name in self.cues.characters():
             n = sum(1 for c in self.cues if c.character == name)
             self.combo_char.addItem(pixmap_dot(character_color(name)), f"{name}  ({n})", name)
@@ -312,7 +315,7 @@ class CuePanel(QtWidgets.QWidget):
         if not self.cues:
             return
         s = self.cues.stats()
-        self.lbl_stats.setText(f"{s['total']} lines · {s['recorded']} recorded · {s['approved']} approved")
+        self.lbl_stats.setText(tr("{v0} lines · {v2} recorded · {v4} approved", v0=s['total'], v2=s['recorded'], v4=s['approved']))
         self.progress.setMaximum(max(1, s["total"]))
         self.progress.setValue(s["approved"])
         self.list.viewport().update()
@@ -397,16 +400,16 @@ class CuePanel(QtWidgets.QWidget):
         uid = it.data(UID_ROLE)
         cue = self.cues.get(uid)
         menu = QtWidgets.QMenu(self)
-        menu.addAction(icon("loop", palette.TEXT_SECONDARY, 16), "Loop and rehearse", lambda: self.cueActivated.emit(uid))
-        menu.addAction(icon("record!", palette.ACCENT_RECORD, 14), "Record this line", lambda: self.recordRequested.emit(uid))
+        menu.addAction(icon("loop", palette.TEXT_SECONDARY, 16), tr("Loop and rehearse"), lambda: self.cueActivated.emit(uid))
+        menu.addAction(icon("record!", palette.ACCENT_RECORD, 14), tr("Record this line"), lambda: self.recordRequested.emit(uid))
         menu.addSeparator()
         for st in (STATUS_APPROVED, STATUS_RECORDED, STATUS_TODO):
-            act = menu.addAction(f"Mark as {STATUS_LABEL[st].lower()}", lambda s=st: self.statusRequested.emit(uid, s))
+            act = menu.addAction(tr("Mark as {v1}", v1=STATUS_LABEL[st].lower()), lambda s=st: self.statusRequested.emit(uid, s))
             act.setCheckable(True)
             act.setChecked(cue is not None and cue.status == st)
         menu.addSeparator()
-        menu.addAction("Edit line…", lambda: self.editRequested.emit(uid))
-        menu.addAction("Delete line", lambda: self.deleteRequested.emit(uid))
+        menu.addAction(tr("Edit line…"), lambda: self.editRequested.emit(uid))
+        menu.addAction(tr("Delete line"), lambda: self.deleteRequested.emit(uid))
         menu.exec(self.list.viewport().mapToGlobal(pos))
 
 
@@ -427,7 +430,7 @@ class CueEditDialog(QtWidgets.QDialog):
 
     def __init__(self, cue: Cue, fps: float, characters: list, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Line {('#' + cue.number) if cue.number else ''}".strip())
+        self.setWindowTitle(tr("Line #{n}", n=cue.number) if cue.number else tr("Line"))
         self.setMinimumWidth(460)
         self.fps = fps
         form = QtWidgets.QFormLayout(self)
@@ -449,12 +452,12 @@ class CueEditDialog(QtWidgets.QDialog):
             self.combo_status.addItem(STATUS_LABEL[st], st)
         self.combo_status.setCurrentIndex(self.combo_status.findData(cue.status))
         self.edit_number = QtWidgets.QLineEdit(cue.number)
-        form.addRow("Cue #", self.edit_number)
-        form.addRow("TC in / out", tc)
-        form.addRow("Character", self.combo_char)
-        form.addRow("Line", self.edit_text)
-        form.addRow("Note", self.edit_note)
-        form.addRow("Status", self.combo_status)
+        form.addRow(tr("Cue #"), self.edit_number)
+        form.addRow(tr("TC in / out"), tc)
+        form.addRow(tr("Character"), self.combo_char)
+        form.addRow(tr("Line"), self.edit_text)
+        form.addRow(tr("Note"), self.edit_note)
+        form.addRow(tr("Status"), self.combo_status)
         self.lbl_err = QtWidgets.QLabel("")
         self.lbl_err.setStyleSheet(f"color: {palette.SYNC_OFF};")
         form.addRow(self.lbl_err)
@@ -469,7 +472,7 @@ class CueEditDialog(QtWidgets.QDialog):
         a = parse_timecode(self.edit_in.text(), self.fps)
         b = parse_timecode(self.edit_out.text(), self.fps)
         if a is None or b is None or b <= a:
-            self.lbl_err.setText("Timecodes: HH:MM:SS:FF, and TC out after TC in")
+            self.lbl_err.setText(tr("Timecodes: HH:MM:SS:FF, and TC out after TC in"))
             return
         self.result_values = {
             "start": a, "end": b, "character": self.combo_char.currentText().strip(),

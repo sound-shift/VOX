@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from app.cues.model import Cue, CueList, estimate_end, looks_like_timecode, parse_timecode
+from app.i18n import tr
 
 FIELDS = ("start", "end", "character", "text", "number", "note")
 FIELD_LABELS = {
-    "start": "TC in", "end": "TC out", "character": "Character", "text": "Line (text)",
-    "number": "Cue #", "note": "Note",
+    "start": tr("TC in"), "end": tr("TC out"), "character": tr("Character"), "text": tr("Line (text)"),
+    "number": tr("Cue #"), "note": tr("Note"),
 }
 
 _SYNONYMS = {
@@ -145,7 +146,7 @@ def _read_xlsx(path: Path) -> List[List]:
     try:
         import openpyxl
     except ImportError as exc:  # pragma: no cover - dependency is in requirements
-        raise RuntimeError("Reading Excel files needs the 'openpyxl' package") from exc
+        raise RuntimeError(tr("Reading Excel files needs the 'openpyxl' package")) from exc
     wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
     try:
         best: List[List] = []
@@ -261,7 +262,7 @@ def cues_from_table(table: ScriptTable, fps: float = 25.0) -> List[Cue]:
         return [Cue(**{**c.to_json(), "uid": c.uid}) for c in table.cues]
     m = table.mapping
     if "start" not in m or "text" not in m:
-        raise ValueError("Pick at least the TC in and the Line columns")
+        raise ValueError(tr("Pick at least the TC in and the Line columns"))
     rows = table.rows[1:] if table.has_header else table.rows
 
     def cell(r, fld):
@@ -341,13 +342,13 @@ def export_report(cues: CueList, path: Path) -> None:
 
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh, delimiter=";")
-        w.writerow(["#", "TC in", "TC out", "Character", "Line", "Status", "Takes", "Note"])
+        w.writerow(["#", tr("TC in"), tr("TC out"), tr("Character"), tr("Line"), tr("Status"), tr("Takes"), tr("Note")])
         for c in cues:
             w.writerow([c.number, format_timecode(c.start, cues.fps), format_timecode(c.end, cues.fps),
-                        c.character, c.text, c.status, c.takes, c.note])
+                        c.character, c.text, tr(c.status), c.takes, c.note])
 
 
-SCRIPT_FILTER = "Scripts and subtitles (*.srt *.vtt *.csv *.tsv *.txt *.xlsx *.xlsm);;All files (*)"
+SCRIPT_FILTER = tr("Scripts and subtitles") + " (*.srt *.vtt *.csv *.tsv *.txt *.xlsx *.xlsm);;" + tr("All files") + " (*)"
 
 __all__ = [
     "ScriptTable", "read_script", "cues_from_table", "guess_mapping", "parse_subtitles", "split_speaker",

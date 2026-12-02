@@ -9,12 +9,13 @@ from PySide6 import QtWidgets
 
 from app.ui.start_screen import safe_name
 from app.ui.theme import tidy_form
+from app.i18n import tr
 
 LOUDNESS_TARGETS = [
-    ("Broadcast / EBU R128 (−23 LUFS)", -23.0),
-    ("Audiobook / ACX (−20 LUFS, peaks ≤ −3 dB)", -20.0),
-    ("Podcast (−16 LUFS)", -16.0),
-    ("Streaming / YouTube (−14 LUFS)", -14.0),
+    (tr("Broadcast / EBU R128 (−23 LUFS)"), -23.0),
+    (tr("Audiobook / ACX (−20 LUFS, peaks ≤ −3 dB)"), -20.0),
+    (tr("Podcast (−16 LUFS)"), -16.0),
+    (tr("Streaming / YouTube (−14 LUFS)"), -14.0),
 ]
 
 SCOPE_PROJECT = "project"
@@ -63,7 +64,7 @@ class ExportDialog(QtWidgets.QDialog):
         last_format: str = "wav",
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Export")
+        self.setWindowTitle(tr("Export"))
         self.setMinimumWidth(520)
         self.content = content
         self.loop = loop
@@ -71,12 +72,12 @@ class ExportDialog(QtWidgets.QDialog):
         self.plan: Optional[ExportPlan] = None
 
         form = QtWidgets.QFormLayout(self)
-        self.rb_project = QtWidgets.QRadioButton(f"Whole project ({content[0]:.1f}–{content[1]:.1f} s)")
+        self.rb_project = QtWidgets.QRadioButton(tr("Whole project ({v1:.1f}–{v3:.1f} s)", v1=content[0], v3=content[1]))
         self.rb_loop = QtWidgets.QRadioButton(
-            f"Loop region ({loop[0]:.1f}–{loop[1]:.1f} s)" if loop else "Loop region (set [ and ] first)"
+            tr("Loop region ({v1:.1f}–{v3:.1f} s)", v1=loop[0], v3=loop[1]) if loop else tr("Loop region (set [ and ] first)")
         )
         self.rb_markers = QtWidgets.QRadioButton(
-            f"One file per marker region ({len(self.regions)} files)" if self.regions else "One file per marker (add markers with M)"
+            tr("One file per marker region ({v1} files)", v1=len(self.regions)) if self.regions else tr("One file per marker (add markers with M)")
         )
         self.rb_loop.setEnabled(loop is not None)
         self.rb_markers.setEnabled(bool(self.regions))
@@ -86,29 +87,29 @@ class ExportDialog(QtWidgets.QDialog):
         scope_box.setSpacing(8)
         for rb in (self.rb_project, self.rb_loop, self.rb_markers):
             scope_box.addWidget(rb)
-        form.addRow("Export", scope_box)
+        form.addRow(tr("Export"), scope_box)
 
         self.combo_fmt = QtWidgets.QComboBox()
-        self.combo_fmt.addItem("WAV 24-bit", "wav")
-        self.combo_fmt.addItem("FLAC 24-bit", "flac")
-        self.combo_fmt.addItem("MP3", "mp3")
+        self.combo_fmt.addItem(tr("WAV 24-bit"), "wav")
+        self.combo_fmt.addItem(tr("FLAC 24-bit"), "flac")
+        self.combo_fmt.addItem(tr("MP3"), "mp3")
         self.combo_fmt.setCurrentIndex(max(0, self.combo_fmt.findData(last_format)))
-        form.addRow("Format", self.combo_fmt)
+        form.addRow(tr("Format"), self.combo_fmt)
 
         self.combo_target = QtWidgets.QComboBox()
         for label, value in LOUDNESS_TARGETS:
             self.combo_target.addItem(label, value)
         idx = next((i for i, (_l, v) in enumerate(LOUDNESS_TARGETS) if abs(v - last_target) < 0.01), 0)
         self.combo_target.setCurrentIndex(idx)
-        form.addRow("Loudness", self.combo_target)
+        form.addRow(tr("Loudness"), self.combo_target)
 
         path_row = QtWidgets.QHBoxLayout()
         self.edit_path = QtWidgets.QLineEdit(str(Path(default_dir) / f"{default_name}.wav"))
-        browse = QtWidgets.QPushButton("Browse")
+        browse = QtWidgets.QPushButton(tr("Browse"))
         browse.clicked.connect(self._browse)
         path_row.addWidget(self.edit_path)
         path_row.addWidget(browse)
-        form.addRow("File", path_row)
+        form.addRow(tr("File"), path_row)
         self.lbl_note = QtWidgets.QLabel("")
         self.lbl_note.setWordWrap(True)
         self.lbl_note.setStyleSheet("color: #8a8f98; font-size: 10px;")
@@ -117,7 +118,7 @@ class ExportDialog(QtWidgets.QDialog):
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok | QtWidgets.QDialogButtonBox.StandardButton.Cancel
         )
-        buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText("Export")
+        buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(tr("Export"))
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
@@ -143,12 +144,12 @@ class ExportDialog(QtWidgets.QDialog):
         if self._scope() == SCOPE_MARKERS:
             stem = Path(self.edit_path.text()).stem
             names = [f"{stem} - {i + 1:02d} - {safe_name(n)}" for i, (_a, _b, n) in enumerate(self.regions[:3])]
-            self.lbl_note.setText("Files: " + ", ".join(names) + (" …" if len(self.regions) > 3 else ""))
+            self.lbl_note.setText(tr("Files: ") + ", ".join(names) + (" …" if len(self.regions) > 3 else ""))
         else:
-            self.lbl_note.setText("Guide tracks (Picture Lock) are never exported. Each file is normalised on its own.")
+            self.lbl_note.setText(tr("Guide tracks (Picture Lock) are never exported. Each file is normalised on its own."))
 
     def _browse(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export to", self.edit_path.text(), "Audio (*.wav *.flac *.mp3)")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, tr("Export to"), self.edit_path.text(), tr("Audio") + " (*.wav *.flac *.mp3)")
         if path:
             self.edit_path.setText(path)
             self._sync_suffix()

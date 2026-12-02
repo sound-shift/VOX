@@ -6,6 +6,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from app.ui import palette
 from app.ui.icons import icon
 from app.ui.level_meter import LevelMeter
+from app.i18n import tr
 
 
 def timecode(seconds: float, fps: float) -> str:
@@ -25,7 +26,7 @@ class TimecodeDisplay(QtWidgets.QWidget):
         super().__init__(parent)
         self.setFixedSize(212, 54)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Click to switch between timecode (frames) and seconds")
+        self.setToolTip(tr("Click to switch between timecode (frames) and seconds"))
         self._seconds = 0.0
         self.fps = 25.0
         self.show_tc = True
@@ -49,11 +50,11 @@ class TimecodeDisplay(QtWidgets.QWidget):
         p.drawRoundedRect(r, 10, 10)
         if self.show_tc:
             text = timecode(self._seconds, self.fps)
-            sub = f"TC · {self.fps:g} fps"
+            sub = tr("TC · {fps:g} fps", fps=self.fps)
         else:
             m, s = divmod(max(0.0, self._seconds), 60.0)
             text = f"{int(m):02d}:{s:06.3f}"
-            sub = "min : sec"
+            sub = tr("min : sec")
         f = QtGui.QFont("Consolas", 19, QtGui.QFont.Weight.Bold)
         p.setFont(f)
         p.setPen(palette.qcolor(palette.ACCENT_RECORD if self.recording else palette.BRAND_A))
@@ -106,7 +107,7 @@ class TransportBar(QtWidgets.QFrame):
             f"QFrame#transportBar {{ background: {palette.BG_TRANSPORT}; border-top: 1px solid {palette.BORDER}; }}"
         )
         self.tc = TimecodeDisplay(self)
-        self._status = QtWidgets.QLabel("Ready")
+        self._status = QtWidgets.QLabel(tr("Ready"))
         self._status.setStyleSheet(f"color: {palette.TEXT_DIM}; font-size: 10px;")
         self._status.setMaximumWidth(260)
 
@@ -117,16 +118,16 @@ class TransportBar(QtWidgets.QFrame):
         layout.addStretch(1)
 
         cluster = _Cluster(self)
-        self.btn_loop_in = self._icon_btn("bracket_l", "Loop in at the playhead  [")
-        self.btn_loop_out = self._icon_btn("bracket_r", "Loop out at the playhead  ]")
-        self.btn_loop = self._icon_btn("loop", "Loop on/off  \\", checkable=True, active=palette.BRAND_A)
-        self.btn_stop = self._icon_btn("stop", "Stop (press again: back to start)")
-        self.btn_play = self._round_btn("play", "Play / Pause  (Space)", palette.ACCENT_PLAY)
-        self.btn_record = self._round_btn("record", "Record from the playhead  (*)\nLoop on: cycle recording", palette.ACCENT_RECORD, checkable=True)
-        self.btn_punch = self._icon_btn("punch", "Punch-in: record the loop region once, with pre-roll  (P)")
-        self.btn_arm = self._icon_btn("mic", "Arm the selected track  (R)", checkable=True, active=palette.ACCENT_ARM)
-        self.btn_blade = self._icon_btn("blade", "Split the clip at the playhead  (B)")
-        self.btn_marker = self._icon_btn("marker", "Add a marker  (M)")
+        self.btn_loop_in = self._icon_btn("bracket_l", tr("Loop in at the playhead  ["))
+        self.btn_loop_out = self._icon_btn("bracket_r", tr("Loop out at the playhead  ]"))
+        self.btn_loop = self._icon_btn("loop", tr("Loop on/off  \\"), checkable=True, active=palette.BRAND_A)
+        self.btn_stop = self._icon_btn("stop", tr("Stop (press again: back to start)"))
+        self.btn_play = self._round_btn("play", tr("Play / Pause  (Space)"), palette.ACCENT_PLAY)
+        self.btn_record = self._round_btn("record", tr("Record from the playhead  (*)\nLoop on: cycle recording"), palette.ACCENT_RECORD, checkable=True)
+        self.btn_punch = self._icon_btn("punch", tr("Punch-in: record the loop region once, with pre-roll  (P)"))
+        self.btn_arm = self._icon_btn("mic", tr("Arm the selected track  (R)"), checkable=True, active=palette.ACCENT_ARM)
+        self.btn_blade = self._icon_btn("blade", tr("Split the clip at the playhead  (B)"))
+        self.btn_marker = self._icon_btn("marker", tr("Add a marker  (M)"))
         for w in (self.btn_loop_in, self.btn_loop_out, self.btn_loop):
             cluster.lay.addWidget(w)
         cluster.sep()
@@ -225,9 +226,9 @@ class TransportBar(QtWidgets.QFrame):
 
     def set_loop_region(self, loop_in: float | None, loop_out: float | None) -> None:
         if loop_in is not None and loop_out is not None:
-            self.btn_loop.setToolTip(f"Loop {loop_in:.2f}s – {loop_out:.2f}s (toggle with \\)")
+            self.btn_loop.setToolTip(tr("Loop {loop_in:.2f}s – {loop_out:.2f}s (toggle with \\)", loop_in=loop_in, loop_out=loop_out))
         else:
-            self.btn_loop.setToolTip("Loop on/off (set [ and ] first)")
+            self.btn_loop.setToolTip(tr("Loop on/off (set [ and ] first)"))
 
 
 __all__ = ["TransportBar", "TimecodeDisplay", "timecode"]
